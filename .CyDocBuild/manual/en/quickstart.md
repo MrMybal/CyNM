@@ -1,0 +1,54 @@
+---
+id: quickstart
+title: Build and bake your first material
+description: Compile the CPU tools and create a first car-paint asset.
+section: Manual
+parent: overview
+order: 1
+revision: 1
+---
+
+## Build the CPU tools {#build}
+
+Use C++20, CMake 3.22+ and Ninja. Clone CyNNL v0.2 next to CyNM; CYNNL_DIR defaults to ../CyNNL. A Visual Studio x64 developer prompt supplies the compiler on Windows. The CPU configuration does not need Vulkan, Slang, Python, CUDA or PyTorch.
+
+```sh
+cmake --preset cpu-release
+cmake --build --preset cpu-release --parallel
+ctest --preset cpu-release
+```
+
+The build produces cynm_core, cynm_bake, cynm-bake, cynm-bench and cynm-tests-cpu. Windows executables have the .exe suffix. To use another generator or dependency location:
+
+```sh
+cmake -S . -B build-cpu -DCYNM_ENABLE_VULKAN=OFF -DCYNNL_DIR=../CyNNL
+cmake --build build-cpu --config Release
+```
+
+## Create an asset {#first-material}
+
+```sh
+build/cpu-release/cynm-bake --backend cpu --reference car-paint --mode brdf --profile tiny --steps 500 --output paint.cynm
+```
+
+The CLI trains a network, reports quality values and saves paint.cynm. Confirm that the command succeeds before loading the asset. A missing output parent directory must be created first. The [baking guide](doc:baking) explains the metrics and alternatives.
+
+## Build Vulkan {#vulkan-build}
+
+```sh
+cmake --preset vk-release -DCYNNL_DIR=../CyNNL
+cmake --build --preset vk-release --parallel
+ctest --preset vk-release
+```
+
+CyNNL discovers or fetches pinned Vulkan-Headers, volk and Slang. Pass CYNNL_SLANGC_PATH to select an installed slangc. A Vulkan 1.3 device and compatible enabled features are required at runtime. CYNM_VK_DEVICE filters CLI/test devices by a case-sensitive substring.
+
+## CMake integration {#cmake}
+
+```cmake
+set(CYNM_ENABLE_VULKAN OFF CACHE BOOL "")
+add_subdirectory(path/to/CyNM)
+target_link_libraries(my_renderer PRIVATE cynm::core)
+```
+
+Use cynm::bake for distillation and cynm::vk for Vulkan evaluation. CYNM_BUILD_TESTS and CYNM_BUILD_TOOLS control additional targets. CyNNL code is neither duplicated nor modified. Windows x64/RTX 3090 are the local development targets; other platforms require validation on the intended hardware.

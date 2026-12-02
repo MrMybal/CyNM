@@ -1,0 +1,54 @@
+---
+id: quickstart
+title: Compiler et créer un premier matériau
+description: Compiler les outils CPU et produire un premier asset de peinture automobile.
+section: Manuel
+parent: overview
+order: 1
+sourceRevision: 1
+---
+
+## Compiler les outils CPU {#build}
+
+Prévoyez C++20, CMake 3.22+ et Ninja. Clonez CyNNL v0.2 à côté de CyNM ; CYNNL_DIR vaut par défaut ../CyNNL. Un terminal développeur Visual Studio x64 fournit le compilateur sous Windows. La configuration CPU ne demande ni Vulkan, ni Slang, ni Python, ni CUDA, ni PyTorch.
+
+```sh
+cmake --preset cpu-release
+cmake --build --preset cpu-release --parallel
+ctest --preset cpu-release
+```
+
+La compilation produit cynm_core, cynm_bake, cynm-bake, cynm-bench et cynm-tests-cpu. Les exécutables Windows portent le suffixe .exe. Pour un autre générateur ou emplacement de dépendance :
+
+```sh
+cmake -S . -B build-cpu -DCYNM_ENABLE_VULKAN=OFF -DCYNNL_DIR=../CyNNL
+cmake --build build-cpu --config Release
+```
+
+## Créer un asset {#first-material}
+
+```sh
+build/cpu-release/cynm-bake --backend cpu --reference car-paint --mode brdf --profile tiny --steps 500 --output paint.cynm
+```
+
+Le CLI entraîne un réseau, affiche les valeurs de qualité et enregistre paint.cynm. Vérifiez la réussite de la commande avant de charger l’asset. Si le dossier parent de sortie manque, créez-le d’abord. Le [guide de distillation](doc:baking) explique les métriques et les variantes.
+
+## Compiler Vulkan {#vulkan-build}
+
+```sh
+cmake --preset vk-release -DCYNNL_DIR=../CyNNL
+cmake --build --preset vk-release --parallel
+ctest --preset vk-release
+```
+
+CyNNL recherche ou télécharge les versions fixées de Vulkan-Headers, volk et Slang. Passez CYNNL_SLANGC_PATH pour choisir un slangc installé. L’exécution demande un périphérique Vulkan 1.3 et les fonctionnalités compatibles activées. CYNM_VK_DEVICE filtre les périphériques des CLI et tests par sous-chaîne sensible à la casse.
+
+## Intégration CMake {#cmake}
+
+```cmake
+set(CYNM_ENABLE_VULKAN OFF CACHE BOOL "")
+add_subdirectory(path/to/CyNM)
+target_link_libraries(my_renderer PRIVATE cynm::core)
+```
+
+Utilisez cynm::bake pour la distillation et cynm::vk pour l’évaluation Vulkan. CYNM_BUILD_TESTS et CYNM_BUILD_TOOLS contrôlent les cibles supplémentaires. Le code CyNNL n’est ni dupliqué ni modifié. Windows x64 et RTX 3090 sont les cibles de développement local ; les autres plateformes demandent une validation sur le matériel prévu.

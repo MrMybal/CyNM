@@ -1,0 +1,117 @@
+name: CyNM
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      gpu:
+        description: Run on a self-hosted Vulkan GPU runner
+        type: boolean
+        default: false
+env:
+  CYNNL_REF: e88089a84128bd4e9cea745d92d8e41def14fdcd
+jobs:
+  documentation:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: .CyDocBuild/package-lock.json
+      - working-directory: .CyDocBuild
+        run: npm ci
+      - working-directory: .CyDocBuild
+        run: npm run check
+      - run: git diff --exit-code -- Documentation
+  cpu:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2022, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: CyNM
+      - uses: actions/checkout@v4
+        with:
+          repository: MrMybal/CyNNL
+          ref: ${{ env.CYNNL_REF }}
+          path: CyNNL
+      - if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@v1
+      - name: Configure CPU only (no SDK, GPU, Slang or fetched dependencies)
+        working-directory: CyNM
+        run: cmake --preset cpu-release
+      - working-directory: CyNM
+        run: cmake --build --preset cpu-release --parallel
+      - working-directory: CyNM
+        run: ctest --preset cpu-release
+      - name: CLI roundtrip and reference suite
+        working-directory: CyNM
+        run: build/cpu-release/cynm-bake --backend cpu --all --steps 400 --output out/materials
+  lavapipe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: CyNM
+      - uses: actions/checkout@v4
+        with:
+          repository: MrMybal/CyNNL
+          ref: ${{ env.CYNNL_REF }}
+          path: CyNNL
+      - run: sudo apt-get update && sudo apt-get install -y ninja-build mesa-vulkan-drivers libvulkan-dev
+      - name: Select Lavapipe
+        shell: bash
+        run: |
+          icd=$(dpkg -L mesa-vulkan-drivers | awk '/\/lvp_icd(\.[^/]*)?\.json$/ {print; exit}')
+          test -f "$icd"
+          echo "VK_DRIVER_FILES=$icd" >> "$GITHUB_ENV"
+      - working-directory: CyNM
+        run: cmake --preset vk-release
+      - working-directory: CyNM
+        run: cmake --build --preset vk-release --parallel 2
+      - working-directory: CyNM
+        run: ctest --preset vk-release --no-tests=error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: lavapipe-test-log
+          path: CyNM/build/vk-release/Testing/Temporary/LastTest.log
+  gpu:
+    if: github.event_name == 'workflow_dispatch' && inputs.gpu
+    runs-on: [self-hosted, vulkan]
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: CyNM
+      - uses: actions/checkout@v4
+        with:
+          repository: MrMybal/CyNNL
+          ref: ${{ env.CYNNL_REF }}
+          path: CyNNL
+      - if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@v1
+      - working-directory: CyNM
+        run: cmake --preset vk-release
+      - working-directory: CyNM
+        run: cmake --build --preset vk-release --parallel
+      - working-directory: CyNM
+        run: ctest --preset vk-release
+      - working-directory: CyNM
+        run: build/vk-release/cynm-bench --backend gpu --csv gpu.csv --dump-images out/raster --renderer raster
+      - working-directory: CyNM
+        run: build/vk-release/cynm-bench --backend gpu --samples 4096 --csv smoke.csv --dump-images out/path --renderer path
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gpu-results
+          path: |
+            CyNM/*.csv
+            CyNM/out/
+            CyNM/build/vk-release/Testing/Temporary/LastTest.log
