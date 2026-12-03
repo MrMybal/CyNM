@@ -119,7 +119,8 @@ void cpuBench(std::ostream &out, uint32_t count) {
             for (auto precision : {cynnl::CpuPrecisionMode::Fp32, cynnl::CpuPrecisionMode::Fp16Emulated,
                                    cynnl::CpuPrecisionMode::Int8Dp4aEmulated}) {
                 std::vector<double> times;
-                for (unsigned i = 0; i < 5; i++) {
+                // One warm-up, then five timed runs: times[2] is the true median.
+                for (unsigned i = 0; i < 6; i++) {
                     double ms = timeMs([&] { n.value().infer(inputs, outputs, count, true, precision); });
                     checksum += outputs[0];
                     if (i)

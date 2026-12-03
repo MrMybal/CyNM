@@ -5,7 +5,7 @@ description: Compiler les outils CPU et produire un premier asset de peinture au
 section: Manuel
 parent: overview
 order: 1
-sourceRevision: 2
+sourceRevision: 3
 ---
 
 ## Compiler les outils CPU {#build}
@@ -51,4 +51,8 @@ add_subdirectory(path/to/CyNM)
 target_link_libraries(my_renderer PRIVATE cynm::core)
 ```
 
-Utilisez cynm::bake pour la distillation et cynm::vk pour l’évaluation Vulkan. CYNM_BUILD_TESTS et CYNM_BUILD_TOOLS contrôlent les cibles supplémentaires. Le code CyNNL n’est ni dupliqué ni modifié. Windows x64 et RTX 3090 sont les cibles de développement local ; les autres plateformes demandent une validation sur le matériel prévu.
+Utilisez cynm::bake pour la distillation et cynm::vk pour l’évaluation Vulkan. Les bibliothèques sont statiques. CYNM_BUILD_TESTS et CYNM_BUILD_TOOLS contrôlent les cibles supplémentaires.
+
+Avec un CyNNL installé (-DCYNM_FIND_CYNNL=ON), CYNM_INSTALL est activé par défaut : cmake --install fournit un paquet CyNM pour find_package(CyNM 0.2 CONFIG COMPONENTS vk), avec les cibles cynm::core, cynm::bake et cynm::vk et la variable CYNM_PUBLIC_SLANG_DIR pour slangc. Un CyNNL consommé par add_subdirectory n’est pas exporté : CyNM n’est alors pas installable.
+
+CYNM_SANITIZE=ON compile tout, CyNNL compris, avec AddressSanitizer (et UndefinedBehaviorSanitizer hors MSVC). CYNM_BUILD_FUZZERS=ON est une build dédiée Clang ou MSVC, outils et tests désactivés, qui produit cynm-fuzz-deserialize, une cible libFuzzer pour cynm::deserialize ; donnez-lui quelques fichiers .cynm comme corpus initial. Le code CyNNL n’est ni dupliqué ni modifié. Windows x64 et RTX 3090 sont les cibles de développement local ; les autres plateformes demandent une validation sur le matériel prévu.

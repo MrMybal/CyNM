@@ -5,7 +5,7 @@ description: Load assets, choose a mode and respect ownership and concurrency co
 section: Manual
 parent: overview
 order: 4
-revision: 2
+revision: 3
 ---
 
 ## Load and retain an asset {#load}
@@ -21,7 +21,7 @@ auto asset = std::move(result.value());
 cynm::CpuNeuralMaterial material(asset);
 ```
 
-MaterialAsset owns the CyNNL network, mode, profile, fallback PBR values, energy envelope, samplingGuide and quality report. CpuNeuralMaterial borrows the asset, which must outlive it. Check Result and Status before accessing their values or consuming output files.
+MaterialAsset owns the CyNNL network, mode, profile, fallback PBR values, energy envelope, samplingGuide and quality report. CpuNeuralMaterial borrows the asset, which must outlive it; constructing one from a temporary asset does not compile. Check Result and Status before accessing their values or consuming output files.
 
 Since CyNNL 0.3, CPU inference is reentrant: CpuNetwork::infer allocates its scratch per call, so rendering workers may share one asset and several CpuNeuralMaterial wrappers. Per-sample evaluation therefore allocates on every call; for throughput, batch samples through the network with a per-thread cynnl::CpuInferWorkspace.
 

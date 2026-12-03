@@ -5,7 +5,7 @@ description: Choose mode, profile, backend and quality settings for a .cynm asse
 section: Manual
 parent: overview
 order: 2
-revision: 1
+revision: 2
 ---
 
 ## Select a recipe {#options}
@@ -22,7 +22,7 @@ build/cpu-release/cynm-bake --backend cpu --all --mode parametric --profile smal
 
 Mode 1 trains L2 on bounded PBR parameters. Mode 2 trains RelativeL2 on the BRDF divided by its known conservative envelope. Adam updates the grid and network; EMA supplies inference weights. The baker separately fits a cosine/GGX proposal to reduce sampling variance and averages a stable analytic fallback.
 
-PSNR in Mode 1 measures parameter error with a unit peak. In Mode 2 it measures BRDF error using the held-out reference peak. Do not compare these PSNR values between modes. Relative MSE uses a stabilizing epsilon. Reciprocity error and directional albedo describe sampled configurations; the structural Mode 2 energy bound comes from the representation, not a finite report.
+PSNR in Mode 1 measures parameter error with a unit peak. In Mode 2 it measures the error of the [0,1] modulation (BRDF divided by its fixed envelope), also with a unit peak: raw BRDF values have heavy specular tails, so neither their MSE nor their observed peak is stable across validation sample counts. Relative MSE is still computed on the BRDF. Do not compare PSNR values between modes, or with reports from CyNM 0.1.0. Relative MSE uses a stabilizing epsilon. Reciprocity error and directional albedo describe sampled configurations; the structural Mode 2 energy bound comes from the representation, not a finite report.
 
 ## Call the C++ baker {#api}
 
@@ -37,7 +37,7 @@ auto result = cynm::distill(
     cynm::ReferenceMaterial(cynm::ReferenceKind::CarPaint), options);
 if (result) {
     auto status = cynm::save(result.value(), "paint.cynm");
-    // Handle a failed status before using the output file.
+    // save writes paint.cynm.tmp then renames it: a failed save never leaves a truncated file.
 }
 ```
 

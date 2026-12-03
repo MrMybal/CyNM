@@ -5,7 +5,7 @@ description: Choisir mode, profil, backend et réglages de qualité pour un asse
 section: Manuel
 parent: overview
 order: 2
-sourceRevision: 1
+sourceRevision: 2
 ---
 
 ## Choisir une recette {#options}
@@ -22,7 +22,7 @@ build/cpu-release/cynm-bake --backend cpu --all --mode parametric --profile smal
 
 Le Mode 1 entraîne avec L2 sur les paramètres PBR bornés. Le Mode 2 utilise RelativeL2 sur la BRDF divisée par son enveloppe conservatrice connue. Adam met à jour la grille et le réseau ; l’EMA fournit les poids d’inférence. Le baker ajuste séparément une proposition cosinus/GGX pour réduire la variance et calcule une moyenne de repli analytique stable.
 
-Le PSNR du Mode 1 mesure l’erreur de paramètres avec un pic unitaire. Celui du Mode 2 mesure l’erreur BRDF à partir du pic de référence du jeu indépendant. Ne comparez pas ces PSNR entre modes. L’erreur quadratique relative utilise un epsilon de stabilisation. L’erreur de réciprocité et l’albédo directionnel décrivent des configurations échantillonnées ; la borne énergétique structurelle du Mode 2 provient de la représentation, pas d’un rapport fini.
+Le PSNR du Mode 1 mesure l’erreur de paramètres avec un pic unitaire. Celui du Mode 2 mesure l’erreur de la modulation dans [0,1] (la BRDF divisée par son enveloppe fixe), lui aussi avec un pic unitaire : les valeurs brutes de la BRDF ont des queues spéculaires lourdes, si bien que ni leur erreur quadratique ni leur pic observé ne sont stables selon le nombre d’échantillons de validation. L’erreur quadratique relative reste calculée sur la BRDF. Ne comparez pas les PSNR entre modes, ni avec les rapports de CyNM 0.1.0. L’erreur quadratique relative utilise un epsilon de stabilisation. L’erreur de réciprocité et l’albédo directionnel décrivent des configurations échantillonnées ; la borne énergétique structurelle du Mode 2 provient de la représentation, pas d’un rapport fini.
 
 ## Appeler le baker C++ {#api}
 
@@ -37,7 +37,7 @@ auto result = cynm::distill(
     cynm::ReferenceMaterial(cynm::ReferenceKind::CarPaint), options);
 if (result) {
     auto status = cynm::save(result.value(), "paint.cynm");
-    // Traiter un échec de status avant d’utiliser le fichier produit.
+    // save écrit paint.cynm.tmp puis le renomme : un échec ne laisse jamais de fichier tronqué.
 }
 ```
 

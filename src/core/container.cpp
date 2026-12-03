@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "cynm/core/container.hpp"
+#include <array>
 #include <bit>
 #include <cstring>
 #include <cynnl/core/serializer.hpp>
@@ -21,13 +22,23 @@ Status invalid(const char *m) {
     return Status::error(StatusCode::InvalidFormat, m);
 }
 } // namespace
-uint32_t crc32(std::span<const uint8_t> bytes) {
-    uint32_t c = ~0u;
-    for (auto b : bytes) {
-        c ^= b;
+namespace {
+// Reflected CRC-32 (polynomial 0xEDB88320), one table lookup per byte.
+constexpr std::array<uint32_t, 256> crcTable = [] {
+    std::array<uint32_t, 256> t{};
+    for (uint32_t i = 0; i < 256; i++) {
+        uint32_t c = i;
         for (int j = 0; j < 8; j++)
             c = (c >> 1) ^ (0xedb88320u & (0u - (c & 1)));
+        t[i] = c;
     }
+    return t;
+}();
+} // namespace
+uint32_t crc32(std::span<const uint8_t> bytes) {
+    uint32_t c = ~0u;
+    for (auto b : bytes)
+        c = (c >> 8) ^ crcTable[(c ^ b) & 0xffu];
     return ~c;
 }
 Result<std::vector<uint8_t>> serialize(const MaterialAsset &a) {
@@ -118,12 +129,30 @@ Status save(const MaterialAsset &a, const std::filesystem::path &path) {
     auto data = serialize(a);
     if (!data)
         return data.status();
-    std::ofstream f(path, std::ios::binary | std::ios::trunc);
-    if (!f)
-        return Status::error(StatusCode::IoError, "Cannot create material file");
-    f.write(reinterpret_cast<const char *>(data.value().data()), std::streamsize(data.value().size()));
-    f.close();
-    return f ? Status::success() : Status::error(StatusCode::IoError, "Material write failed");
+    // Write a sibling temporary file, then rename it over the target: a crash or a full disk never
+    // leaves a truncated .cynm behind (rename replaces an existing file on POSIX and Windows).
+    auto temp = path;
+    temp += ".tmp";
+    {
+        std::ofstream f(temp, std::ios::binary | std::ios::trunc);
+        if (!f)
+            return Status::error(StatusCode::IoError, "Cannot create material file");
+        f.write(reinterpret_cast<const char *>(data.value().data()), std::streamsize(data.value().size()));
+        f.close();
+        if (!f) {
+            std::error_code ignored;
+            std::filesystem::remove(temp, ignored);
+            return Status::error(StatusCode::IoError, "Material write failed");
+        }
+    }
+    std::error_code ec;
+    std::filesystem::rename(temp, path, ec);
+    if (ec) {
+        std::error_code ignored;
+        std::filesystem::remove(temp, ignored);
+        return Status::error(StatusCode::IoError, "Cannot replace material file: " + ec.message());
+    }
+    return Status::success();
 }
 Result<MaterialAsset> load(const std::filesystem::path &path) {
     std::ifstream f(path, std::ios::binary | std::ios::ate);

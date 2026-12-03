@@ -2,13 +2,21 @@
 #include "cynm/bake/bake.hpp"
 namespace cynm {
 namespace {
+// Incident directions come from the guide; lobe samples that leave the hemisphere carry no BRDF
+// value, so they are redrawn (a cosine sample after 8 misses keeps the loop bounded).
 SurfaceSample randomSample(cynnl::Rng &r, const Guide &g) {
     SurfaceSample s;
     s.uv = {r.nextUniform01(), r.nextUniform01()};
     s.lod = 3 * r.nextUniform01();
     s.wo = cosineHemisphere({r.nextUniform01(), r.nextUniform01()});
-    auto v = sampleGuide(g, s.wo, r.nextUniform01(), {r.nextUniform01(), r.nextUniform01()});
-    s.wi = v.wi;
+    for (int attempt = 0; attempt < 8; attempt++) {
+        auto v = sampleGuide(g, s.wo, r.nextUniform01(), {r.nextUniform01(), r.nextUniform01()});
+        if (v.aboveSurface && v.wi.z > 0) {
+            s.wi = v.wi;
+            return s;
+        }
+    }
+    s.wi = cosineHemisphere({r.nextUniform01(), r.nextUniform01()});
     return s;
 }
 float psnr(double mse, double peak) {
@@ -23,7 +31,11 @@ QualityReport measureQuality(const MaterialAsset &a, const ReferenceMaterial &re
         return q;
     CpuNeuralMaterial m(a);
     cynnl::Rng rng(seed);
-    double mse = 0, rel = 0, peak = 0;
+    double mse = 0, rel = 0;
+    // PSNR uses a unit peak on bounded quantities: the packed parameters in Mode 1, the [0,1] modulation
+    // (BRDF divided by its fixed envelope) in Mode 2. Raw BRDF values have heavy specular tails, so their
+    // MSE and observed peak both drifted with the validation sample count. Relative MSE stays on the BRDF.
+    constexpr double peak = 1;
     for (uint32_t i = 0; i < samples; i++) {
         auto s = randomSample(rng, a.samplingGuide);
         if (a.mode == MaterialMode::NeuralParametric) {
@@ -34,12 +46,15 @@ QualityReport measureQuality(const MaterialAsset &a, const ReferenceMaterial &re
                 mse += e * e / 14;
                 rel += e * e / (.01 + t[j] * t[j]) / 14;
             }
-            peak = 1;
         } else {
             Vec3 t = ref.brdf(s), v = m.evalBrdf(s), e = v - t;
-            mse += dot(e, e) / 3;
+            const float modelEnvelope = evalEnvelope(a.guide, s.wi, s.wo),
+                        referenceEnvelope = evalEnvelope(ref.guide(), s.wi, s.wo);
+            if (modelEnvelope > 0 && referenceEnvelope > 0) {
+                Vec3 em = v * (1 / modelEnvelope) - t * (1 / referenceEnvelope);
+                mse += dot(em, em) / 3;
+            }
             rel += dot(e, e) / (.01 + dot(t, t));
-            peak = std::max(peak, double(maxComponent(t)));
             std::swap(s.wi, s.wo);
             q.maxReciprocityError = std::max(q.maxReciprocityError, maxComponent(abs(v - m.evalBrdf(s))));
         }

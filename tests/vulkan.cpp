@@ -3,6 +3,7 @@
 #include "../tools/vulkan_host.hpp"
 #include "cynm/bake/gpu.hpp"
 #include "cynm/vk/material.hpp"
+#include "analytic_spv.hpp"
 #include "inline_coopvec_spv.hpp"
 #include "inline_fp16_spv.hpp"
 #include <cmath>
@@ -90,6 +91,87 @@ void multiScaleCheck(cynm::tools::VulkanHost &host, const cynm::MaterialAsset &a
                             "trained multiscale parameter parity");
         }
 }
+// The analytic helpers exist twice (C++ for the baker and CPU material, Slang for host shaders):
+// compare them on random inputs for every reference so neither copy drifts silently.
+void analyticParity(cynm::tools::VulkanHost &host) {
+    auto &ctx = host.context();
+    constexpr uint32_t perKind = 1024, count = perKind * 4;
+    std::vector<float> inputs(size_t(count) * 32), outputs(size_t(count) * 32);
+    cynnl::Rng rng(7);
+    for (uint32_t i = 0; i < count; i++) {
+        float *f = inputs.data() + size_t(i) * 32;
+        const cynm::ReferenceMaterial ref{cynm::ReferenceKind(i / perKind)};
+        auto wi = cynm::cosineHemisphere({rng.nextUniform01(), rng.nextUniform01()}),
+             wo = cynm::cosineHemisphere({rng.nextUniform01(), rng.nextUniform01()});
+        auto g = cynm::sanitize(ref.guide());
+        float values[31] = {float(i / perKind), rng.nextUniform01(), rng.nextUniform01(), 3 * rng.nextUniform01(),
+                            wi.x, wi.y, wi.z, wo.x, wo.y, wo.z, rng.nextUniform01(), rng.nextUniform01(),
+                            rng.nextUniform01()};
+        for (uint32_t j = 0; j < 14; j++)
+            values[13 + j] = 1.4f * rng.nextUniform01() - .2f; // also exercises the decode clamps
+        values[27] = g.diffuseWeight;
+        values[28] = g.specRoughness;
+        values[29] = g.coatWeight;
+        values[30] = g.coatRoughness;
+        std::copy_n(values, 31, f);
+    }
+    auto in = buffer(ctx, inputs.size() * 4), out = buffer(ctx, outputs.size() * 4);
+    require(in.uploadHost(inputs.data(), inputs.size() * 4));
+    cynnl::vk::BufferSlice buffers[] = {in.slice(), out.slice()};
+    cynm::tools::Compute kernel(ctx, cynm::shaders::getAnalyticSpv(), "mainAnalytic", 2, 16);
+    kernel.bind(buffers);
+    const uint32_t push[4] = {count, 0, 0, 0};
+    require(cynnl::vk::submitOneShot(ctx, host.queue(), host.pool(), [&](VkCommandBuffer cmd) {
+        ctx.barrierAllComputeTransfer(cmd);
+        kernel.record(cmd, push, sizeof(push), (count + 63) / 64);
+        ctx.barrierToHost(cmd);
+    }));
+    require(out.downloadHost(outputs.data(), outputs.size() * 4));
+    float worst = 0;
+    const char *worstName = "";
+    auto compare = [&](float cpu, float gpu, const char *name) {
+        float e = std::abs(cpu - gpu) / (1e-3f + std::abs(cpu));
+        if (!(e <= worst)) {
+            worst = std::isfinite(e) ? e : 1e30f;
+            worstName = name;
+        }
+    };
+    for (uint32_t i = 0; i < count; i++) {
+        const float *f = inputs.data() + size_t(i) * 32, *o = outputs.data() + size_t(i) * 32;
+        const cynm::ReferenceMaterial ref{cynm::ReferenceKind(i / perKind)};
+        cynm::Vec3 wi{f[4], f[5], f[6]}, wo{f[7], f[8], f[9]};
+        cynm::Guide g{f[27], f[28], f[29], f[30]};
+        cynm::SurfaceSample s{{f[1], f[2]}, f[3], wi, wo};
+        auto pbr = cynm::evalPbr(cynm::unpackParameters(f + 13), wi, wo);
+        compare(pbr.x, o[0], "evalPbr");
+        compare(pbr.y, o[1], "evalPbr");
+        compare(pbr.z, o[2], "evalPbr");
+        compare(cynm::evalEnvelope(g, wi, wo), o[3], "evalEnvelope");
+        compare(cynm::guidePdf(g, wi, wo), o[4], "guidePdf");
+        auto sample = cynm::sampleGuide(g, wo, f[10], {f[11], f[12]});
+        if (sample.aboveSurface) {
+            compare(sample.wi.x, o[5], "sampleGuide wi");
+            compare(sample.wi.y, o[6], "sampleGuide wi");
+            compare(sample.wi.z, o[7], "sampleGuide wi");
+            compare(sample.pdf, o[8], "sampleGuide pdf");
+        }
+        auto packed = cynm::packParameters(ref.parameters(s.uv, s.lod, wo));
+        for (uint32_t j = 0; j < 14; j++)
+            compare(packed[j], o[9 + j], "reference parameters");
+        auto brdf = ref.brdf(s);
+        compare(brdf.x, o[23], "reference BRDF");
+        compare(brdf.y, o[24], "reference BRDF");
+        compare(brdf.z, o[25], "reference BRDF");
+        auto rg = ref.guide();
+        compare(rg.diffuseWeight, o[26], "reference guide");
+        compare(rg.specRoughness, o[27], "reference guide");
+        compare(rg.coatWeight, o[28], "reference guide");
+        compare(rg.coatRoughness, o[29], "reference guide");
+        compare(cynm::powerHeuristic(f[3], f[10]), o[30], "powerHeuristic");
+    }
+    std::cout << "analytic C++/Slang parity maxRel=" << worst << " (" << worstName << ")" << std::endl;
+    require(worst < 2e-3f, "analytic C++/Slang parity");
+}
 void inlineTest(cynm::tools::VulkanHost &host, const cynm::VkNeuralMaterial &material, cynnl::vk::BufferSlice in,
                 cynnl::vk::BufferSlice out, uint32_t count, bool coop) {
     auto &ctx = host.context();
@@ -127,6 +209,7 @@ int main() {
         std::cout << "GPU=" << caps.deviceName << " FP16=" << caps.supportsFp16
                   << " DP4a=" << caps.supportsDp4a << " CoopMat=" << caps.canUseCoopMat16x16x16
                   << " CoopVec=" << caps.supportsCoopVec << '\n';
+        analyticParity(host);
         std::vector<cynnl::ExecutionBackend> backends{cynnl::ExecutionBackend::GpuFp16};
         if (caps.supportsDp4a)
             backends.push_back(cynnl::ExecutionBackend::GpuDp4a);

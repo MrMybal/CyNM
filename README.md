@@ -80,6 +80,8 @@ add_subdirectory(path/to/CyNM)
 target_link_libraries(my_renderer PRIVATE cynm::core) # or cynm::bake / cynm::vk
 ```
 
+With an installed CyNNL (`-DCYNM_FIND_CYNNL=ON`), `cmake --install` also provides `find_package(CyNM 0.2 CONFIG COMPONENTS vk)`.
+
 Follow the [integration contracts](Documentation/Documentation.html#/en/integration) for asset lifetime, CPU worker isolation and Vulkan synchronization. Public headers live under `include/cynm/`; public shader modules live under `shaders/public/`.
 
 </details>

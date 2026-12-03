@@ -14,7 +14,9 @@ Distribution des sources. Compilez la bibliothèque et les outils en ligne de co
 - CyNNL 0.3 : le périphérique est créé à partir de `queryDeviceRequirements`, les kernels CyNM utilisent `ComputeKernel` et `cynnl_add_slang_shader`, le Slang inline suit `InlineEvalDescBuffer` et `inlineInferBindings`, et les compteurs indirects acceptent tout offset multiple de 4.
 - `VkNeuralMaterial` exécute les kernels par lots de CyNNL puis une passe de décodage sur tous les backends (aussi rapide que la 0.1.0 ou plus sur tous les profils, jusqu’à 3,7×) ; `beginFrame` et `maxFramesInFlight` couvrent les hôtes sans push descriptors.
 - Le baking GPU enregistre plusieurs pas par soumission et relit les pertes sans bloquer ; `skippedSteps()` indique les pas sautés par l’optimiseur.
-- `cynmEvalInlineCoopVec<HidN>` évalue une seule largeur à vecteurs coopératifs dans les shaders hôtes. CMake 3.23 est requis ; `CYNM_FIND_CYNNL` consomme un CyNNL installé.
+- `cynmEvalInlineCoopVec<HidN>` évalue une seule largeur à vecteurs coopératifs dans les shaders hôtes. CMake 3.23 est requis ; `CYNM_FIND_CYNNL` consomme un CyNNL installé, et `CYNM_INSTALL` fournit alors `find_package(CyNM)`.
+- Corrections : le poids diffus PBR est borné à zéro (la BRDF pouvait devenir négative avec metallic, clearcoat et sheen à 1) ; le PSNR du Mode 2 mesure la modulation avec un pic unitaire et ne dépend plus du nombre d’échantillons de validation ; `save` écrit un fichier temporaire puis le renomme ; `CpuNeuralMaterial` refuse les assets temporaires ; `--seed` accepte des valeurs 64 bits.
+- L’entraînement et la validation retirent les échantillons du guide qui passent sous la surface. Bibliothèques statiques, macros Windows privées, CRC32 par table, tests de parité C++/Slang des helpers analytiques, builds AddressSanitizer/UBSan et libFuzzer, actions de CI épinglées par SHA.
 
 ## Limites de représentation et de plateformes
 

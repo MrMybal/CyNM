@@ -7,8 +7,8 @@
 #include "vulkan_host.hpp"
 #endif
 namespace {
-uint32_t number(const std::string &s) {
-    uint32_t n = 0;
+template <class T = uint32_t> T number(const std::string &s) {
+    T n = 0;
     auto [p, e] = std::from_chars(s.data(), s.data() + s.size(), n);
     if (e != std::errc{} || p != s.data() + s.size())
         throw std::runtime_error("Invalid integer: " + s);
@@ -34,7 +34,8 @@ int main(int argc, char **argv) {
             if (k == "--help") {
                 std::cout << "cynm-bake --reference car-paint|velvet|brushed-metal|woven-cloth --mode "
                              "parametric|brdf --profile tiny|small|medium --backend auto|gpu|cpu --steps N "
-                             "--batch N --seed N --qat --output file.cynm [--all (output directory)]\n";
+                             "--batch N --seed N (64-bit) --validation-samples N --qat --output file.cynm\n"
+                             "          [--all (output directory)]\n";
                 return 0;
             }
             if (k == "--qat") {
@@ -57,7 +58,7 @@ int main(int argc, char **argv) {
             else if (k == "--batch")
                 o.batchSize = number(v);
             else if (k == "--seed")
-                o.seed = number(v);
+                o.seed = number<uint64_t>(v);
             else if (k == "--validation-samples")
                 o.validationSamples = number(v);
             else if (k == "--mode") {

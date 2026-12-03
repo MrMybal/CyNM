@@ -45,7 +45,7 @@ Vec3 evalPbr(const PbrParameters &input, Vec3 wi, Vec3 wo) {
     auto p = sanitize(input);
     Vec3 h = normalize(wi + wo);
     float s = .25f + .45f * p.metallic, c = .2f * p.clearcoat, t = .15f * maxComponent(p.sheenTint),
-          d = 1 - s - c - t;
+          d = std::max(0.f, 1 - s - c - t); // s + c + t reaches 1.05: never a negative diffuse lobe
     float f = std::pow(1 - saturate(dot(wi, h)), 5.f);
     Vec3 f0 = lerp(Vec3(.04f), p.albedo, p.metallic);
     Vec3 fresnel = f0 + (Vec3(1) - f0) * f;

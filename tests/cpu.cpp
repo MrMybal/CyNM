@@ -3,6 +3,10 @@
 #include <cstring>
 #include <iostream>
 #include <stdexcept>
+#include <type_traits>
+// CpuNeuralMaterial borrows its asset: binding a temporary must not compile.
+static_assert(!std::is_constructible_v<cynm::CpuNeuralMaterial, cynm::MaterialAsset &&>);
+static_assert(std::is_constructible_v<cynm::CpuNeuralMaterial, const cynm::MaterialAsset &>);
 namespace {
 void check(bool b, const char *why) {
     if (!b)

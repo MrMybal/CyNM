@@ -8,14 +8,19 @@ on:
         description: Run on a self-hosted Vulkan GPU runner
         type: boolean
         default: false
+# Actions are pinned by commit SHA (the tag is in the comment): the jobs below receive CYNNL_READ_TOKEN.
+permissions:
+  contents: read
+# Pull requests from forks get no secrets: the jobs that clone the private CyNNL skip them.
 env:
-  CYNNL_REF: e88089a84128bd4e9cea745d92d8e41def14fdcd
+  CYNNL_REF: 48208809c274b5b555663325e891bd58ecf72580 # CyNNL 0.3.0
+
 jobs:
   documentation:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: '22'
           cache: npm
@@ -26,23 +31,24 @@ jobs:
         run: npm run check
       - run: git diff --exit-code -- Documentation
   cpu:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04, windows-2022, ubuntu-24.04-arm]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           path: CyNM
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           repository: MrMybal/CyNNL
           token: ${{ secrets.CYNNL_READ_TOKEN }}
           ref: ${{ env.CYNNL_REF }}
           path: CyNNL
       - if: runner.os == 'Windows'
-        uses: ilammy/msvc-dev-cmd@v1
+        uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1
       - name: Configure CPU only (no SDK, GPU, Slang or fetched dependencies)
         working-directory: CyNM
         run: cmake --preset cpu-release
@@ -53,14 +59,68 @@ jobs:
       - name: CLI roundtrip and reference suite
         working-directory: CyNM
         run: build/cpu-release/cynm-bake --backend cpu --all --steps 400 --output out/materials
+  sanitizers:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          path: CyNM
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: MrMybal/CyNNL
+          token: ${{ secrets.CYNNL_READ_TOKEN }}
+          ref: ${{ env.CYNNL_REF }}
+          path: CyNNL
+      - name: CPU tests under AddressSanitizer and UndefinedBehaviorSanitizer (Clang, CyNNL included)
+        working-directory: CyNM
+        run: |
+          cmake -S . -B build/sanitize -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_C_COMPILER=clang             -DCMAKE_CXX_COMPILER=clang++ -DCYNM_ENABLE_VULKAN=OFF -DCYNM_SANITIZE=ON
+          cmake --build build/sanitize --parallel
+          ctest --test-dir build/sanitize --output-on-failure
+          build/sanitize/cynm-bake --backend cpu --reference velvet --mode brdf --steps 50 --output out/asan.cynm
+  fuzz:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          path: CyNM
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: MrMybal/CyNNL
+          token: ${{ secrets.CYNNL_READ_TOKEN }}
+          ref: ${{ env.CYNNL_REF }}
+          path: CyNNL
+      - name: Seed corpus (one small asset per mode)
+        working-directory: CyNM
+        run: |
+          cmake --preset cpu-release -DCYNM_BUILD_TESTS=OFF
+          cmake --build --preset cpu-release --target cynm-bake --parallel
+          mkdir -p fuzz-corpus
+          build/cpu-release/cynm-bake --backend cpu --mode parametric --profile tiny --steps 1 --output fuzz-corpus/parametric.cynm
+          build/cpu-release/cynm-bake --backend cpu --mode brdf --profile tiny --steps 1 --output fuzz-corpus/brdf.cynm
+      - name: Fuzz cynm::deserialize for two minutes (libFuzzer, ASan, UBSan)
+        working-directory: CyNM
+        run: |
+          cmake -S . -B build/fuzz -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_C_COMPILER=clang             -DCMAKE_CXX_COMPILER=clang++ -DCYNM_ENABLE_VULKAN=OFF -DCYNM_BUILD_TOOLS=OFF -DCYNM_BUILD_TESTS=OFF             -DCYNM_BUILD_FUZZERS=ON
+          cmake --build build/fuzz --parallel
+          build/fuzz/cynm-fuzz-deserialize -max_total_time=120 -max_len=300000 -rss_limit_mb=4096 fuzz-corpus
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: failure()
+        with:
+          name: fuzz-crashes
+          path: CyNM/crash-*
   lavapipe:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           path: CyNM
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           repository: MrMybal/CyNNL
           token: ${{ secrets.CYNNL_READ_TOKEN }}
@@ -79,7 +139,7 @@ jobs:
         run: cmake --build --preset vk-release --parallel 2
       - working-directory: CyNM
         run: ctest --preset vk-release --no-tests=error
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
           name: lavapipe-test-log
@@ -89,17 +149,17 @@ jobs:
     runs-on: [self-hosted, vulkan]
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           path: CyNM
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           repository: MrMybal/CyNNL
           token: ${{ secrets.CYNNL_READ_TOKEN }}
           ref: ${{ env.CYNNL_REF }}
           path: CyNNL
       - if: runner.os == 'Windows'
-        uses: ilammy/msvc-dev-cmd@v1
+        uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1
       - working-directory: CyNM
         run: cmake --preset vk-release
       - working-directory: CyNM
@@ -110,7 +170,7 @@ jobs:
         run: build/vk-release/cynm-bench --backend gpu --csv gpu.csv --dump-images out/raster --renderer raster
       - working-directory: CyNM
         run: build/vk-release/cynm-bench --backend gpu --samples 4096 --csv smoke.csv --dump-images out/path --renderer path
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
           name: gpu-results

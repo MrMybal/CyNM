@@ -31,11 +31,16 @@ constexpr uint32_t outputDimension(MaterialMode m) {
 std::array<float, 9> makeFeatures(MaterialMode, const SurfaceSample &);
 cynnl::NetworkConfig networkConfig(MaterialMode, Profile, uint64_t seed = 42, bool qat = false);
 Status validateAsset(const MaterialAsset &);
+// Borrows the asset, which must outlive the material (temporaries are rejected at compile time).
+// The eval*, sample and pdf calls are const and reentrant (CyNNL 0.3 CPU inference allocates its
+// scratch per call): several threads may share one material and one asset.
 class CpuNeuralMaterial {
   public:
     explicit CpuNeuralMaterial(const MaterialAsset &asset, bool fallbackOnly = false,
                                cynnl::CpuPrecisionMode precision = cynnl::CpuPrecisionMode::Fp32)
         : asset_(&asset), fallback_(fallbackOnly), precision_(precision) {}
+    explicit CpuNeuralMaterial(MaterialAsset &&, bool = false,
+                               cynnl::CpuPrecisionMode = cynnl::CpuPrecisionMode::Fp32) = delete;
     PbrParameters evalParametric(Vec2 uv, float lod, Vec3 wo) const;
     Vec3 evalBrdf(const SurfaceSample &) const;
     BsdfSample sample(Vec3 wo, float choose, Vec2 u) const {

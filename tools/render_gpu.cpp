@@ -24,14 +24,20 @@ void renderGpu(VulkanHost &host, const std::filesystem::path &directory, const M
     std::vector<float> output(size_t(size) * size * 4);
     const char *names[] = {"ref_heavy.ppm", "cynm_mode1_parametric.ppm", "cynm_mode2_brdf.ppm",
                            "fallback_ggx.ppm"};
-    for (uint32_t kind = 0; kind < 4; kind++) {
-        const auto &asset = kind == 1 ? param : brdf;
-        auto m = VkNeuralMaterial::create(ctx, asset, host.queue(), host.pool(), 1,
-                                          cynnl::ExecutionBackend::GpuFp16);
+    // Kinds 0 (reference) and 3 (analytic fallback) never read the network: they bind the BRDF
+    // material's views, so only the two neural materials are created.
+    auto createMaterial = [&](const MaterialAsset &asset) {
+        auto m = VkNeuralMaterial::create(ctx, asset, host.queue(), host.pool(), 1, cynnl::ExecutionBackend::GpuFp16);
         if (!m)
             throw std::runtime_error(m.status().message);
-        std::vector<cynnl::vk::BufferSlice> buffers{m.value().inlineDesc()};
-        for (auto &b : m.value().inlineBindings().forPath(cynnl::vk::InlinePath::Fp16))
+        return std::move(m.value());
+    };
+    VkNeuralMaterial materials[2] = {createMaterial(param), createMaterial(brdf)};
+    for (uint32_t kind = 0; kind < 4; kind++) {
+        const auto &asset = kind == 1 ? param : brdf;
+        const auto &material = materials[kind == 1 ? 0 : 1];
+        std::vector<cynnl::vk::BufferSlice> buffers{material.inlineDesc()};
+        for (auto &b : material.inlineBindings().forPath(cynnl::vk::InlinePath::Fp16))
             buffers.push_back(b);
         buffers.push_back(pixels.slice());
         buffers.push_back(fallback.slice());

@@ -5,7 +5,7 @@ description: Compile the CPU tools and create a first car-paint asset.
 section: Manual
 parent: overview
 order: 1
-revision: 2
+revision: 3
 ---
 
 ## Build the CPU tools {#build}
@@ -51,4 +51,8 @@ add_subdirectory(path/to/CyNM)
 target_link_libraries(my_renderer PRIVATE cynm::core)
 ```
 
-Use cynm::bake for distillation and cynm::vk for Vulkan evaluation. CYNM_BUILD_TESTS and CYNM_BUILD_TOOLS control additional targets. CyNNL code is neither duplicated nor modified. Windows x64/RTX 3090 are the local development targets; other platforms require validation on the intended hardware.
+Use cynm::bake for distillation and cynm::vk for Vulkan evaluation. The libraries are static. CYNM_BUILD_TESTS and CYNM_BUILD_TOOLS control additional targets.
+
+With an installed CyNNL (-DCYNM_FIND_CYNNL=ON), CYNM_INSTALL is on by default: cmake --install provides a CyNM package for find_package(CyNM 0.2 CONFIG COMPONENTS vk), with the cynm::core, cynm::bake and cynm::vk targets and CYNM_PUBLIC_SLANG_DIR for slangc. A CyNNL consumed through add_subdirectory is not exported, so CyNM is not installable in that mode.
+
+CYNM_SANITIZE=ON builds everything, CyNNL included, with AddressSanitizer (plus UndefinedBehaviorSanitizer outside MSVC). CYNM_BUILD_FUZZERS=ON is a dedicated Clang or MSVC build, with tools and tests off, that produces cynm-fuzz-deserialize, a libFuzzer target for cynm::deserialize; seed it with a few .cynm files. CyNNL code is neither duplicated nor modified. Windows x64/RTX 3090 are the local development targets; other platforms require validation on the intended hardware.

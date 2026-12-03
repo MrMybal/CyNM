@@ -14,7 +14,9 @@ Source distribution. Build the library and command-line tools from the repositor
 - CyNNL 0.3: the device is created from `queryDeviceRequirements`, CyNM kernels use `ComputeKernel` and `cynnl_add_slang_shader`, inline Slang follows `InlineEvalDescBuffer` and `inlineInferBindings`, and indirect counts accept any 4-byte offset.
 - `VkNeuralMaterial` runs CyNNL's batch kernels then one decode pass on every backend (as fast as 0.1.0 or faster on every profile, up to 3.7×); `beginFrame` and `maxFramesInFlight` cover hosts without push descriptors.
 - GPU baking records several steps per submission and reads losses back without blocking; `skippedSteps()` reports steps the optimizer skipped.
-- `cynmEvalInlineCoopVec<HidN>` evaluates one cooperative-vector width in host shaders. CMake 3.23 is required; `CYNM_FIND_CYNNL` consumes an installed CyNNL.
+- `cynmEvalInlineCoopVec<HidN>` evaluates one cooperative-vector width in host shaders. CMake 3.23 is required; `CYNM_FIND_CYNNL` consumes an installed CyNNL, and `CYNM_INSTALL` then provides `find_package(CyNM)`.
+- Fixes: the PBR diffuse weight is clamped at zero (the BRDF could turn negative with metallic, clearcoat and sheen at 1); Mode 2 PSNR measures the modulation with a unit peak and no longer depends on the validation sample count; `save` writes a temporary file and renames it; `CpuNeuralMaterial` rejects temporary assets; `--seed` accepts 64-bit values.
+- Training and validation redraw guide samples that fall below the surface. Static libraries, private Windows macros, a table-driven CRC32, C++/Slang parity tests of the analytic helpers, AddressSanitizer/UBSan and libFuzzer builds, and CI actions pinned by SHA.
 
 ## Representation and platform limits
 
