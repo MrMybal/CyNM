@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: MIT
+#include "../tools/compute.hpp"
 #include "../tools/vulkan_host.hpp"
 #include "cynm/bake/gpu.hpp"
 #include "cynm/vk/material.hpp"
 #include "inline_coopvec_spv.hpp"
 #include "inline_fp16_spv.hpp"
+#include <cmath>
 #include <iostream>
 #include <stdexcept>
 namespace {
@@ -55,6 +57,7 @@ void multiScaleCheck(cynm::tools::VulkanHost &host, const cynm::MaterialAsset &a
         recorded = asset.mode == cynm::MaterialMode::NeuralBrdf
                        ? material.value().recordEvalBrdf(cmd, in.slice(), out.slice(), count)
                        : material.value().recordEvalParametric(cmd, in.slice(), out.slice(), count);
+        host.context().barrierToHost(cmd);
     }));
     require(recorded);
     require(out.downloadHost(outputs.data(), outputs.size() * 4));
@@ -87,116 +90,26 @@ void multiScaleCheck(cynm::tools::VulkanHost &host, const cynm::MaterialAsset &a
                             "trained multiscale parameter parity");
         }
 }
-void inlineTest(cynm::tools::VulkanHost &host, const cynm::MaterialAsset &asset,
-                const cynm::VkNeuralMaterial &material, cynnl::vk::BufferSlice in, cynnl::vk::BufferSlice out,
-                uint32_t count, bool coop) {
+void inlineTest(cynm::tools::VulkanHost &host, const cynm::VkNeuralMaterial &material, cynnl::vk::BufferSlice in,
+                cynnl::vk::BufferSlice out, uint32_t count, bool coop) {
     auto &ctx = host.context();
-    auto &t = ctx.table();
-    auto d = ctx.device();
-    auto views = material.inlineBuffers();
-    VkDescriptorSetLayoutBinding bindings[8]{};
-    for (uint32_t i = 0; i < 8; i++)
-        bindings[i] = {i, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
-    VkDescriptorSetLayout ds = VK_NULL_HANDLE;
-    VkPipelineLayout layout = VK_NULL_HANDLE;
-    VkPipeline pipeline = VK_NULL_HANDLE;
-    VkShaderModule shader = VK_NULL_HANDLE;
-    VkDescriptorPool pool = VK_NULL_HANDLE;
-    struct Cleanup {
-        const VolkDeviceTable &t;
-        VkDevice d;
-        VkDescriptorSetLayout &ds;
-        VkPipelineLayout &l;
-        VkPipeline &p;
-        VkShaderModule &s;
-        VkDescriptorPool &pool;
-        ~Cleanup() {
-            if (pool)
-                t.vkDestroyDescriptorPool(d, pool, nullptr);
-            if (p)
-                t.vkDestroyPipeline(d, p, nullptr);
-            if (s)
-                t.vkDestroyShaderModule(d, s, nullptr);
-            if (l)
-                t.vkDestroyPipelineLayout(d, l, nullptr);
-            if (ds)
-                t.vkDestroyDescriptorSetLayout(d, ds, nullptr);
-        }
-    } cleanup{t, d, ds, layout, pipeline, shader, pool};
-    VkDescriptorSetLayoutCreateInfo dc{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
-    dc.bindingCount = 8;
-    dc.pBindings = bindings;
-    require(t.vkCreateDescriptorSetLayout(d, &dc, nullptr, &ds) == VK_SUCCESS, "inline layout");
-    struct Push {
-        uint32_t count, inputDim, outputDim, sliceCount, encodedDim, layers, width, optimal;
-    };
-    VkPushConstantRange range{VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(Push)};
-    VkPipelineLayoutCreateInfo lc{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
-    lc.setLayoutCount = 1;
-    lc.pSetLayouts = &ds;
-    lc.pushConstantRangeCount = 1;
-    lc.pPushConstantRanges = &range;
-    require(t.vkCreatePipelineLayout(d, &lc, nullptr, &layout) == VK_SUCCESS, "inline pipeline layout");
-    VkShaderModuleCreateInfo sc{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
-    sc.pCode = coop ? cynnl::shaders::kCynmInline_coopvecSpv : cynnl::shaders::kCynmInline_fp16Spv;
-    sc.codeSize =
-        coop ? sizeof(cynnl::shaders::kCynmInline_coopvecSpv) : sizeof(cynnl::shaders::kCynmInline_fp16Spv);
-    require(t.vkCreateShaderModule(d, &sc, nullptr, &shader) == VK_SUCCESS, "inline shader");
-    VkComputePipelineCreateInfo pc{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
-    pc.layout = layout;
-    pc.stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
-    pc.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
-    pc.stage.module = shader;
-    pc.stage.pName = "mainInline";
-    require(t.vkCreateComputePipelines(d, VK_NULL_HANDLE, 1, &pc, nullptr, &pipeline) == VK_SUCCESS,
-            "inline pipeline");
-    VkDescriptorPoolSize ps{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 8};
-    VkDescriptorPoolCreateInfo poolInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
-    poolInfo.maxSets = 1;
-    poolInfo.poolSizeCount = 1;
-    poolInfo.pPoolSizes = &ps;
-    require(t.vkCreateDescriptorPool(d, &poolInfo, nullptr, &pool) == VK_SUCCESS, "inline pool");
-    VkDescriptorSetAllocateInfo alloc{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
-    alloc.descriptorPool = pool;
-    alloc.descriptorSetCount = 1;
-    alloc.pSetLayouts = &ds;
-    VkDescriptorSet set;
-    require(t.vkAllocateDescriptorSets(d, &alloc, &set) == VK_SUCCESS, "inline set");
-    cynnl::vk::BufferSlice bufs[8] = {views.slices,
-                                      views.gridLevels,
-                                      views.encodingHalf,
-                                      coop ? views.coopVecLayers : views.layers,
-                                      coop ? views.coopVecWeights : views.weightsHalf,
-                                      in,
-                                      out,
-                                      coop ? views.coopVecBiases : views.weightsHalf};
-    VkDescriptorBufferInfo bi[8];
-    VkWriteDescriptorSet writes[8]{};
-    for (uint32_t i = 0; i < 8; i++) {
-        require(bufs[i].valid(), "zero-copy view valid");
-        bi[i] = {bufs[i].buffer, bufs[i].offset, bufs[i].size};
-        writes[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-        writes[i].dstSet = set;
-        writes[i].dstBinding = i;
-        writes[i].descriptorCount = 1;
-        writes[i].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-        writes[i].pBufferInfo = &bi[i];
+    const auto path = coop ? cynnl::vk::InlinePath::CoopVec : cynnl::vk::InlinePath::Fp16;
+    require(!coop || material.network().config().mlp.hiddenWidth == 32, "inline CoopVec test kernel is built for width 32");
+    std::vector<cynnl::vk::BufferSlice> buffers{material.inlineDesc()};
+    for (auto &b : material.inlineBindings().forPath(path)) {
+        require(b.valid(), "zero-copy view valid");
+        buffers.push_back(b);
     }
-    t.vkUpdateDescriptorSets(d, 8, writes, 0, nullptr);
-    const auto &n = material.network();
-    Push push{count,
-              n.inputDim(),
-              n.outputDim(),
-              uint32_t(asset.network.config().encoding.slices.size()),
-              n.encodedDim(),
-              asset.network.config().mlp.hiddenLayers + 1,
-              asset.network.config().mlp.hiddenWidth,
-              n.isCoopVecOptimalLayoutActive() ? 1u : 0u};
+    buffers.push_back(in);
+    buffers.push_back(out);
+    cynm::tools::Compute kernel(ctx, coop ? cynm::shaders::getInlineCoopvecSpv() : cynm::shaders::getInlineFp16Spv(),
+                                "mainInline", uint32_t(buffers.size()), 16);
+    kernel.bind(buffers);
+    const uint32_t push[4] = {count, 0, 0, 0};
     require(cynnl::vk::submitOneShot(ctx, host.queue(), host.pool(), [&](VkCommandBuffer cmd) {
-        t.vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
-        t.vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, layout, 0, 1, &set, 0, nullptr);
-        t.vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(push), &push);
-        t.vkCmdDispatch(cmd, (count + 63) / 64, 1, 1);
+        ctx.barrierAllComputeTransfer(cmd);
+        kernel.record(cmd, push, sizeof(push), (count + 63) / 64);
+        ctx.barrierToHost(cmd);
     }));
 }
 } // namespace
@@ -255,10 +168,12 @@ int main() {
             }
             a.network.infer(input, rawReference, count);
             auto in = buffer(ctx, input.size() * 4), out = buffer(ctx, actual.size() * 4),
-                 ind = buffer(ctx, 4);
+                 ind = buffer(ctx, 16);
             require(in.uploadHost(input.data(), input.size() * 4));
+            // CyNNL 0.3 accepts count slices at any 4-byte offset: keep the count off alignment.
+            const auto countSlice = ind.slice(4, 4);
             uint32_t indirectCount = count - 13;
-            require(ind.uploadHost(&indirectCount, 4));
+            require(ind.uploadHost(&indirectCount, 4, 4));
             for (auto backend : backends) {
                 auto m =
                     cynm::VkNeuralMaterial::create(ctx, a, host.queue(), host.pool(), count, backend, 64);
@@ -270,6 +185,7 @@ int main() {
                     record = mode == cynm::MaterialMode::NeuralBrdf
                                  ? m.value().recordEvalBrdf(cmd, in.slice(), out.slice(), count)
                                  : m.value().recordEvalParametric(cmd, in.slice(), out.slice(), count);
+                    ctx.barrierToHost(cmd);
                 }));
                 require(record);
                 require(out.downloadHost(actual.data(), actual.size() * 4));
@@ -286,7 +202,8 @@ int main() {
                     require(
                         cynnl::vk::submitOneShot(ctx, host.queue(), host.pool(), [&](VkCommandBuffer cmd) {
                             record = m.value().recordEvalBrdfIndirect(cmd, in.slice(), out.slice(),
-                                                                      ind.slice(), count);
+                                                                      countSlice, count);
+                            ctx.barrierToHost(cmd);
                         }));
                     require(record);
                     require(out.downloadHost(sentinel.data(), sentinel.size() * 4));
@@ -295,13 +212,14 @@ int main() {
                     for (size_t i = size_t(indirectCount) * od; i < sentinel.size(); i++)
                         require(sentinel[i] == -123.f, "indirect tail untouched");
                     for (uint32_t value : {0u, count + 17u}) {
-                        require(ind.uploadHost(&value, 4));
+                        require(ind.uploadHost(&value, 4, 4));
                         std::fill(sentinel.begin(), sentinel.end(), -123.f);
                         require(out.uploadHost(sentinel.data(), sentinel.size() * 4));
                         require(cynnl::vk::submitOneShot(
                             ctx, host.queue(), host.pool(), [&](VkCommandBuffer cmd) {
                                 record = m.value().recordEvalBrdfIndirect(cmd, in.slice(), out.slice(),
-                                                                          ind.slice(), count);
+                                                                          countSlice, count);
+                                ctx.barrierToHost(cmd);
                             }));
                         require(record);
                         require(out.downloadHost(sentinel.data(), sentinel.size() * 4));
@@ -310,11 +228,25 @@ int main() {
                                                : std::abs(sentinel[i] - actual[i]) < 1e-5f,
                                     "indirect zero/capacity clamp");
                     }
-                    require(ind.uploadHost(&indirectCount, 4));
+                    require(ind.uploadHost(&indirectCount, 4, 4));
+                    // Many records in one command buffer: no descriptor set may be overwritten in flight.
+                    std::fill(sentinel.begin(), sentinel.end(), -123.f);
+                    require(out.uploadHost(sentinel.data(), sentinel.size() * 4));
+                    require(cynnl::vk::submitOneShot(ctx, host.queue(), host.pool(), [&](VkCommandBuffer cmd) {
+                        for (uint32_t r = 0; r < 300 && record; r++)
+                            record = r % 2 ? m.value().recordEvalBrdf(cmd, in.slice(), out.slice(), count)
+                                           : m.value().recordEvalBrdfIndirect(cmd, in.slice(), out.slice(),
+                                                                              countSlice, count);
+                        ctx.barrierToHost(cmd);
+                    }));
+                    require(record);
+                    require(out.downloadHost(sentinel.data(), sentinel.size() * 4));
+                    for (size_t i = 0; i < sentinel.size(); i++)
+                        require(std::abs(sentinel[i] - actual[i]) < 1e-5f, "300 records in one command buffer");
                 }
                 if (backend == cynnl::ExecutionBackend::GpuFp16 ||
                     backend == cynnl::ExecutionBackend::GpuCoopVec) {
-                    inlineTest(host, a, m.value(), in.slice(), out.slice(), count,
+                    inlineTest(host, m.value(), in.slice(), out.slice(), count,
                                backend == cynnl::ExecutionBackend::GpuCoopVec);
                     require(out.downloadHost(actual.data(), actual.size() * 4));
                     float e = 0;
@@ -322,7 +254,6 @@ int main() {
                         e = std::max(e, std::abs(actual[i] - rawReference[i]));
                     require(e < .003f, "zero-copy inline parity");
                 }
-                require(m.value().recycleDescriptors());
             }
         }
         cynm::GpuTraining training(ctx, host.queue(), host.pool());
@@ -337,9 +268,12 @@ int main() {
                 auto result = cynm::distill(cynm::ReferenceMaterial(cynm::ReferenceKind(kind)), o, &training);
                 require(result.ok(), "GPU distillation");
                 auto q = result.value().quality;
-                std::cout << "bake kind=" << kind << " mode=" << uint32_t(mode) << " PSNR=" << q.psnr
+                std::cout << "bake kind=" << kind << " mode=" << uint32_t(mode) << " loss=" << q.finalLoss
+                          << " PSNR=" << q.psnr
                           << " initial=" << q.initialPsnr << " RelMSE=" << q.relativeMse << '\n';
                 require(q.psnr > q.initialPsnr + 2, "GPU held-out convergence");
+                require(training.skippedSteps() == 0, "no skipped GPU optimizer step");
+                require(std::isfinite(q.finalLoss) && q.finalLoss > 0, "GPU loss read back");
                 require(q.psnr > 18, "GPU quality floor");
                 if (mode == cynm::MaterialMode::NeuralBrdf)
                     require(q.maxDirectionalAlbedo <= 1.05f, "GPU trained furnace");

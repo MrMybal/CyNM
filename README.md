@@ -33,19 +33,19 @@ The built-in car paint, iridescent velvet, brushed metal and woven cloth require
 ## Features
 
 - CPU-only `cynm::core` and `cynm::bake`, with no Vulkan, Slang, Python, CUDA or PyTorch requirement.
-- CPU/GPU distillation through unmodified CyNNL v0.2: MultiResGrid2D, SH2, OneBlob, Adam, EMA and optional QAT.
-- Fused Vulkan FP16, DP4a, CoopMat and CoopVec inference, indirect counts and live zero-copy BufferSlices for inline Slang.
+- CPU/GPU distillation through unmodified CyNNL 0.3: MultiResGrid2D, SH2, OneBlob, Adam, EMA and optional QAT.
+- Vulkan FP16, DP4a, CoopMat and CoopVec inference through CyNNL batch kernels, indirect counts and live zero-copy BufferSlices for inline Slang.
 - Versioned `.cynm` assets with CRC32, embedded `.cynnl`, fallback PBR values, an energy envelope and a fitted sampling guide.
-- Tiny 2×16, Small 2×32 and Medium **3×64** profiles. CyNNL v0.2 does not support width 48.
+- Tiny 2×16, Small 2×32 and Medium **3×64** profiles. Medium keeps 3×64 so existing assets stay valid; CyNNL 0.3 also accepts width 48.
 - Exact cosine/GGX sampling, analytic fallback, benchmark CSVs and comparative PPM sphere exports.
 
 ---
 
 ## Installation
 
-Use a C++20 compiler, CMake 3.22+ and Ninja. Vulkan builds also need a Vulkan 1.3 device/driver and Slang; CPU builds do not. Windows users should start from a Visual Studio x64 developer prompt. No prebuilt CyNM application download is provided.
+Use a C++20 compiler, CMake 3.23+ and Ninja. Vulkan builds also need a Vulkan 1.3 device/driver and Slang; CPU builds do not. Windows users should start from a Visual Studio x64 developer prompt. No prebuilt CyNM application download is provided.
 
-Clone CyNNL next to CyNM, or set `CYNNL_DIR` to an existing v0.2 checkout:
+Clone CyNNL next to CyNM, or set `CYNNL_DIR` to an existing 0.3 checkout (or configure with `-DCYNM_FIND_CYNNL=ON` and `CMAKE_PREFIX_PATH` pointing at an installed CyNNL 0.3):
 
 ```sh
 git clone https://github.com/MrMybal/CyNNL.git
@@ -98,7 +98,7 @@ CyNM uses the [MIT license](LICENSE). Preserve the applicable third-party notice
 
 | Library · source | License · terms | Use / scope |
 | --- | --- | --- |
-| [CyNNL v0.2](https://github.com/MrMybal/CyNNL) | [MIT](https://github.com/MrMybal/CyNNL/blob/main/LICENSE) | C++ neural inference/training; required |
+| [CyNNL 0.3](https://github.com/MrMybal/CyNNL) | [MIT](https://github.com/MrMybal/CyNNL/blob/main/LICENSE) | C++ neural inference/training; required |
 | [Vulkan-Headers 1.4.309](https://github.com/KhronosGroup/Vulkan-Headers/tree/v1.4.309) | [MIT / Apache-2.0 notices](https://github.com/KhronosGroup/Vulkan-Headers/tree/v1.4.309/LICENSES) | Optional Vulkan build headers |
 | [volk](https://github.com/zeux/volk/tree/vulkan-sdk-1.4.309.0) | [MIT](https://github.com/zeux/volk/blob/vulkan-sdk-1.4.309.0/LICENSE.md) | Optional Vulkan loader |
 | [Slang 2026.23](https://github.com/shader-slang/slang/releases/tag/v2026.23) | [MIT and component notices](https://github.com/shader-slang/slang/blob/v2026.23/LICENSE) | GPU shader compiler at build time |

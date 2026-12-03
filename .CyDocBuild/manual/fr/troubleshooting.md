@@ -5,12 +5,12 @@ description: Résoudre les dépendances manquantes, assets invalides et ombrages
 section: Manuel
 parent: overview
 order: 11
-sourceRevision: 1
+sourceRevision: 2
 ---
 
 ## CMake ne trouve pas CyNNL {#dependency}
 
-Définissez CYNNL_DIR vers un checkout v0.2 contenant include/cynnl/core/network.hpp. La valeur par défaut attend un dossier voisin. Ne copiez pas les sources CyNNL dans CyNM. Pour le CPU seul, définissez explicitement CYNM_ENABLE_VULKAN=OFF.
+Définissez CYNNL_DIR vers un checkout CyNNL 0.3 (il doit contenir include/cynnl/vk/inline_eval.hpp), ou configurez avec -DCYNM_FIND_CYNNL=ON et un CMAKE_PREFIX_PATH vers un CyNNL 0.3 installé. La valeur par défaut attend un dossier voisin. Ne copiez pas les sources CyNNL dans CyNM. Pour le CPU seul, définissez explicitement CYNM_ENABLE_VULKAN=OFF.
 
 ## Backend GPU indisponible {#gpu}
 

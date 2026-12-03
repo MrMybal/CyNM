@@ -5,12 +5,12 @@ description: Compiler les outils CPU et produire un premier asset de peinture au
 section: Manuel
 parent: overview
 order: 1
-sourceRevision: 1
+sourceRevision: 2
 ---
 
 ## Compiler les outils CPU {#build}
 
-Prévoyez C++20, CMake 3.22+ et Ninja. Clonez CyNNL v0.2 à côté de CyNM ; CYNNL_DIR vaut par défaut ../CyNNL. Un terminal développeur Visual Studio x64 fournit le compilateur sous Windows. La configuration CPU ne demande ni Vulkan, ni Slang, ni Python, ni CUDA, ni PyTorch.
+Prévoyez C++20, CMake 3.23+ et Ninja. Clonez CyNNL 0.3 à côté de CyNM ; CYNNL_DIR vaut par défaut ../CyNNL. Pour utiliser un CyNNL installé, configurez avec -DCYNM_FIND_CYNNL=ON et ajoutez son préfixe à CMAKE_PREFIX_PATH. Un terminal développeur Visual Studio x64 fournit le compilateur sous Windows. La configuration CPU ne demande ni Vulkan, ni Slang, ni Python, ni CUDA, ni PyTorch.
 
 ```sh
 cmake --preset cpu-release

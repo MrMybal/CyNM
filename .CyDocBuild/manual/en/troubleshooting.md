@@ -5,12 +5,12 @@ description: Resolve missing dependencies, invalid assets and biased or unexpect
 section: Manual
 parent: overview
 order: 11
-revision: 1
+revision: 2
 ---
 
 ## CMake cannot find CyNNL {#dependency}
 
-Set CYNNL_DIR to a v0.2 checkout containing include/cynnl/core/network.hpp. The default expects a sibling folder. Do not copy CyNNL sources into CyNM. For a CPU-only build explicitly set CYNM_ENABLE_VULKAN=OFF.
+Set CYNNL_DIR to a CyNNL 0.3 checkout (it must contain include/cynnl/vk/inline_eval.hpp), or configure with -DCYNM_FIND_CYNNL=ON and CMAKE_PREFIX_PATH set to an installed CyNNL 0.3. The default expects a sibling folder. Do not copy CyNNL sources into CyNM. For a CPU-only build explicitly set CYNM_ENABLE_VULKAN=OFF.
 
 ## GPU backend unavailable {#gpu}
 

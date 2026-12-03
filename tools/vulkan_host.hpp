@@ -17,6 +17,7 @@ class VulkanHost {
     VkDevice device_ = VK_NULL_HANDLE;
     VkCommandPool pool_ = VK_NULL_HANDLE;
     VkQueue queue_ = VK_NULL_HANDLE;
+    std::unique_ptr<cynnl::vk::DeviceRequirements> requirements_;
     std::unique_ptr<cynnl::vk::VkContext> context_;
 };
 } // namespace cynm::tools

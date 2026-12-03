@@ -5,12 +5,12 @@ description: Compile the CPU tools and create a first car-paint asset.
 section: Manual
 parent: overview
 order: 1
-revision: 1
+revision: 2
 ---
 
 ## Build the CPU tools {#build}
 
-Use C++20, CMake 3.22+ and Ninja. Clone CyNNL v0.2 next to CyNM; CYNNL_DIR defaults to ../CyNNL. A Visual Studio x64 developer prompt supplies the compiler on Windows. The CPU configuration does not need Vulkan, Slang, Python, CUDA or PyTorch.
+Use C++20, CMake 3.23+ and Ninja. Clone CyNNL 0.3 next to CyNM; CYNNL_DIR defaults to ../CyNNL. To use an installed CyNNL instead, configure with -DCYNM_FIND_CYNNL=ON and add its prefix to CMAKE_PREFIX_PATH. A Visual Studio x64 developer prompt supplies the compiler on Windows. The CPU configuration does not need Vulkan, Slang, Python, CUDA or PyTorch.
 
 ```sh
 cmake --preset cpu-release

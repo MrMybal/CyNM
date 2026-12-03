@@ -80,6 +80,8 @@ void benchmarkGpu(VulkanHost &host, std::ostream &out, uint32_t samples) {
                     throw std::runtime_error(material.status().message);
                 if (material.value().network().activeInferBackend() != backend)
                     throw std::runtime_error("Requested benchmark backend was substituted");
+                std::cerr << "mode=" << uint32_t(mode) << " profile=" << uint32_t(profile)
+                          << " backend=" << uint32_t(backend) << '\n';
                 for (auto measuredCount : sizes) {
                     std::vector<double> times;
                     for (unsigned iteration = 0; iteration < 9; iteration++) {
@@ -101,7 +103,6 @@ void benchmarkGpu(VulkanHost &host, std::ostream &out, uint32_t samples) {
                             throw std::runtime_error(ticks.status().message);
                         if (iteration >= 2)
                             times.push_back(profiler.value().ticksToMs(ticks.value()[0], ticks.value()[1]));
-                        must(material.value().recycleDescriptors());
                     }
                     std::sort(times.begin(), times.end());
                     out << '"' << caps.deviceName << "\"," << uint32_t(mode) << ',' << uint32_t(profile)
@@ -111,7 +112,7 @@ void benchmarkGpu(VulkanHost &host, std::ostream &out, uint32_t samples) {
                 }
             }
         }
-    Compute baseline(ctx, cynnl::shaders::kCynmbaselineSpv, "mainBaseline", 2, 16);
+    Compute baseline(ctx, cynm::shaders::getBaselineSpv(), "mainBaseline", 2, 16);
     for (auto count : sizes) {
         std::vector<float> input(size_t(count) * 12);
         cynnl::Rng rng(42);
@@ -145,9 +146,7 @@ void benchmarkGpu(VulkanHost &host, std::ostream &out, uint32_t samples) {
                 must(cynnl::vk::submitOneShot(ctx, host.queue(), host.pool(), [&](VkCommandBuffer cmd) {
                     profiler.value().reset(cmd, 2);
                     profiler.value().writeTimestamp(cmd, 0);
-                    const uint32_t groups = (count + 63) / 64;
-                    baseline.record(cmd, &push, sizeof(push), std::min(groups, 65535u),
-                                    (groups + 65534) / 65535);
+                    baseline.recordLinear(cmd, &push, sizeof(push), (count + 63) / 64);
                     profiler.value().writeTimestamp(cmd, 1);
                 }));
                 auto ticks = profiler.value().readResults(2);

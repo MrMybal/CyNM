@@ -5,7 +5,7 @@ description: Charger des assets, choisir un mode et respecter possession et conc
 section: Manuel
 parent: overview
 order: 4
-sourceRevision: 1
+sourceRevision: 2
 ---
 
 ## Charger et conserver un asset {#load}
@@ -23,7 +23,7 @@ cynm::CpuNeuralMaterial material(asset);
 
 MaterialAsset possède le réseau CyNNL, le mode, le profil, les valeurs PBR de repli, l’enveloppe énergétique, samplingGuide et le rapport de qualité. CpuNeuralMaterial emprunte cet asset, qui doit vivre plus longtemps que lui. Contrôlez Result et Status avant d’accéder aux valeurs ou de consommer les fichiers produits.
 
-L’inférence CPU utilise la mémoire temporaire mutable de CyNNL, même via les API exposées comme const. Donnez une instance réseau/asset séparée à chaque worker de rendu ou sérialisez l’inférence. Plusieurs wrappers sur un même asset ne créent pas de mémoires temporaires indépendantes.
+Depuis CyNNL 0.3, l’inférence CPU est réentrante : CpuNetwork::infer alloue sa mémoire temporaire à chaque appel, donc les workers de rendu peuvent partager un asset et plusieurs wrappers CpuNeuralMaterial. L’évaluation par échantillon alloue donc à chaque appel ; pour le débit, regroupez les échantillons par lots dans le réseau avec un cynnl::CpuInferWorkspace par thread.
 
 ## Coordonnées et stockage {#coordinates}
 

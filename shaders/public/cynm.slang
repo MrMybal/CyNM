@@ -21,8 +21,6 @@ public struct CynmPbrParameters {public float3 albedo;public float2 normalTangen
 public CynmPbrParameters cynmDecodeParameters(float raw[CYNNL_MAX_HIDDEN]){CynmPbrParameters p;p.albedo=saturate(float3(raw[0],raw[1],raw[2]));p.normalTangent=clamp(2*float2(raw[3],raw[4])-1,-.8,.8);p.roughness=clamp(float2(raw[5],raw[6]),.08,1.);p.metallic=saturate(raw[7]);p.clearcoat=saturate(raw[8]);p.coatRoughness=clamp(raw[9],.08,1.);p.sheenTint=saturate(float3(raw[10],raw[11],raw[12]));p.sheenRoughness=clamp(raw[13],.08,1.);return p;}
 public float3 cynmEvalPbr(CynmPbrParameters p,float3 wi,float3 wo){if(wi.z<=0||wo.z<=0)return float3(0);float3 h=normalize(wi+wo);float s=.25+.45*p.metallic,c=.2*p.clearcoat,t=.15*max(p.sheenTint.x,max(p.sheenTint.y,p.sheenTint.z)),d=1-s-c-t,f=pow(1-saturate(dot(wi,h)),5);float3 f0=lerp(float3(.04),p.albedo,p.metallic),fr=f0+(1-f0)*f;return p.albedo*(d/CYNM_PI)+fr*(s*cynmMicrofacet(wi,wo,p.roughness*p.roughness))+float3(c*(.04+.96*f)*cynmMicrofacet(wi,wo,float2(p.coatRoughness*p.coatRoughness)))+p.sheenTint*(.15*pow((1-wi.z)*(1-wo.z),p.sheenRoughness)/CYNM_PI);}
 public float3 cynmDecodeBrdf(float3 positiveOutput,float4 guide,float3 wi,float3 wo){return saturate(positiveOutput)*cynmEnvelope(guide,wi,wo);}
-// Bind live VkNeuralMaterial::inlineBuffers(), honoring BufferSlice offsets/ranges.
-public void cynmInferInlineFp16(uint slices,uint encodedDim,uint layers,StructuredBuffer<CynnlEncodingSliceDesc> sliceDescs,StructuredBuffer<CynnlGridLevelDesc> gridLevels,ByteAddressBuffer encodingHalf,StructuredBuffer<CynnlLayerDesc> layerDescs,ByteAddressBuffer weightsHalf,CynnlActivationParams activation,float features[CYNNL_MAX_HIDDEN],out float outputs[CYNNL_MAX_HIDDEN]){
-  cynnlEncodeCompositeFp16(slices,encodedDim,sliceDescs,gridLevels,encodingHalf,0,features,outputs);
-  cynnlMlpEvalFp16(layers,0,layerDescs,weightsHalf,activation,outputs);
-}
+// Network evaluation: cynnlEvalInlineFp16 / cynnlEvalInlineDp4a (re-exported through cynnl) with the
+// VkNeuralMaterial::inlineDesc() descriptor and inlineBindings(); then cynmDecodeParameters or
+// cynmDecodeBrdf. Cooperative vectors: import cynm_coopvec and call cynnlEvalInlineCoopVec.

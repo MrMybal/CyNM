@@ -5,12 +5,12 @@ description: Evaluate the live network without copied weights or intermediate en
 section: Manual
 parent: integration
 order: 8
-revision: 1
+revision: 2
 ---
 
 ## Import modules {#imports}
 
-Add CyNM shaders/public and CyNNL shaders/public to slangc's include search paths. Use import cynm; for FP16 and analytic helpers. The optional import cynm_coopvec; exposes a cooperative-vector evaluator. No CyNNL implementation is duplicated.
+Add CyNM shaders/public and CyNNL shaders/public to slangc's include search paths. Use import cynm; for the analytic helpers and CyNNL's FP16 and DP4a inline evaluators, which it re-exports. The optional import cynm_coopvec; adds CyNNL's cooperative-vector evaluator and cynmEvalInlineCoopVec<HidN>, the same evaluation for one hidden width (16 outputs at most). Prefer it to cynnlEvalInlineCoopVec, which instantiates every width and output shape and can make pipeline creation take minutes. With CMake, cynnl_add_slang_shader adds CyNNL's directory itself; pass CyNM's with INCLUDE_DIRS.
 
 ```hlsl
 import cynm;
@@ -21,11 +21,19 @@ cynmFeatures(mode, uv, lod, wiTangent, woTangent, features);
 
 ## Bind live views {#buffers}
 
-VkNeuralMaterial.inlineBuffers() returns encoding slices, grid levels, FP16 encoding values, layer descriptors, FP16/INT8 weights and scales, and cooperative-vector layer/weight/bias views. Bind every view using its returned offset and range. Their lifetime follows the material/network, not an independent copied asset.
+CyNM follows CyNNL's inline evaluation contract. VkNeuralMaterial.inlineDesc() returns a CynnlInlineEvalDesc (dimensions, strides, activation parameters, EMA weights), bound as StructuredBuffer<CynnlInlineEvalDesc>. inlineBindings().forPath(path) returns the network buffers in the order the evaluator reads them: five for InlinePath::Fp16, seven for Dp4a, six for CoopVec. Bind every view using its returned offset and range. Their lifetime follows the material/network, not an independent copied asset.
 
-cynmInferInlineFp16 takes the slice count, padded encoded dimension, layer count, bound views, activation parameters, features and output array. It combines encoding and MLP evaluation in the host shader. Decode the outputs with cynmDecodeParameters or cynmDecodeBrdf; raw Mode 2 outputs are modulation values, not the final BRDF.
+```hlsl
+float raw[CYNNL_MAX_HIDDEN];
+cynnlEvalInlineFp16(desc[0], 0, slices, levels, encodingFp16, layers, weightsFp16, features, raw);
+CynmPbrParameters p = cynmDecodeParameters(raw);
+```
 
-cynmInferInlineCoopVec<16>, <32> or <64> uses live cooperative-vector buffers and the network's actual optimal-layout flag. Enable the required device features and Slang capability before compiling or running that shader. Do not bind cooperative-vector views on unsupported hardware.
+cynnlEvalInlineFp16 combines encoding and MLP evaluation in the host shader with the arithmetic of CyNNL's batch kernels. Decode the outputs with cynmDecodeParameters or cynmDecodeBrdf; raw Mode 2 outputs are modulation values, not the final BRDF.
+
+cynnlEvalInlineDp4a needs the sm_6_4 capability and a DP4a device; cynnlEvalInlineCoopVec needs the spvCooperativeVectorNV capability and VK_NV_cooperative_vector. cynnl::vk::queryInlineCompatibility tells which paths a network can use on a device. Do not bind cooperative-vector or INT8 views on unsupported hardware.
+
+Inline evaluation suits work that must stay inside the host shader. For large batches, VkNeuralMaterial's recordEval* (CyNNL batch kernels) is faster: see [Performance](doc:performance).
 
 ## Analytic helpers {#helpers}
 

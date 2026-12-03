@@ -5,7 +5,7 @@ description: Interpréter les temps de matériaux et générer des sphères rast
 section: Manuel
 parent: overview
 order: 10
-sourceRevision: 1
+sourceRevision: 2
 ---
 
 ## Mesurer l’évaluation des matériaux {#timings}
@@ -15,7 +15,7 @@ build/vk-release/cynm-bench --backend gpu --csv gpu.csv
 build/cpu-release/cynm-bench --backend cpu --samples 4096 --csv cpu.csv
 ```
 
-Le GPU utilise par défaut les nombres d’échantillons 1080p et 1440p, les trois profils, les deux modes et les backends détectés. Le transfert des entrées en mémoire vidéo se termine avant la mesure. Les requêtes entourent l’inférence fusionnée et le décodage, découpage inclus. Création des pipelines, transferts et soumission CPU sont exclus. Les lignes contiennent médiane/min/max de sept mesures après deux passages de chauffe. Ce sont des coûts de matériaux, pas des temps de frame complets.
+Le GPU utilise par défaut les nombres d’échantillons 1080p et 1440p, les trois profils, les deux modes et les backends détectés. Le transfert des entrées en mémoire vidéo se termine avant la mesure. Les requêtes entourent l’inférence par lots de CyNNL (recordInfer) et la passe de décodage de CyNM, découpage inclus. Création des pipelines, transferts et soumission CPU sont exclus. Les lignes contiennent médiane/min/max de sept mesures après deux passages de chauffe. Ce sont des coûts de matériaux, pas des temps de frame complets.
 
 Les lignes CPU mesurent des lots ; FP16/INT8 y sont émulés. Les lignes neuronales CPU mesurent seulement Encodage+MLP et ne sont donc pas directement comparables aux lignes GPU avec décodage.
 
@@ -25,14 +25,16 @@ Médianes CoopVec en millisecondes, buffers en mémoire vidéo :
 
 | Mode / profil | 1080p | 1440p |
 | --- | ---: | ---: |
-| Paramétrique / Tiny | 2.169 | 4.171 |
-| Paramétrique / Small | 2.725 | 4.762 |
-| Paramétrique / Medium | 4.785 | 8.784 |
-| BRDF / Tiny | 0.791 | 1.647 |
-| BRDF / Small | 1.347 | 2.234 |
-| BRDF / Medium | 3.078 | 5.614 |
+| Paramétrique / Tiny | 1.584 | 2.904 |
+| Paramétrique / Small | 2.053 | 4.116 |
+| Paramétrique / Medium | 4.432 | 8.287 |
+| BRDF / Tiny | 0.780 | 1.633 |
+| BRDF / Small | 1.385 | 2.189 |
+| BRDF / Medium | 3.096 | 5.633 |
 
-Le GGX simple mesure environ 0,142 / 0,250 ms et le graphe procédural compact environ 0,143 / 0,251 ms. Ces références ne démontrent pas de gain de vitesse neuronal. Les débits des profils utilisent des réseaux non entraînés et n’établissent pas un compromis qualité/performance après entraînement. Les autres matériels doivent être mesurés séparément. Le dépôt contient toutes les lignes FP16/DP4a/CoopMat/CoopVec dans benchmarks/rtx3090.csv.
+Avec CyNNL 0.3, chaque ligne est plus rapide qu’avec la 0.2 ou dans le bruit de mesure ; FP16 et DP4a gagnent le plus en Medium (2,5× à 3,7×). Un noyau fusionné construit sur les évaluateurs inline par thread de CyNNL s’est révélé 1,1× à 9× plus lent que ce chemin : VkNeuralMaterial n’en utilise donc pas.
+
+Le GGX simple mesure environ 0,146 / 0,256 ms et le graphe procédural compact environ 0,146 / 0,256 ms. Ces références ne démontrent pas de gain de vitesse neuronal. Les débits des profils utilisent des réseaux non entraînés et n’établissent pas un compromis qualité/performance après entraînement. Les autres matériels doivent être mesurés séparément. Le dépôt contient toutes les lignes FP16/DP4a/CoopMat/CoopVec dans benchmarks/rtx3090.csv.
 
 ## Exporter des sphères {#render}
 

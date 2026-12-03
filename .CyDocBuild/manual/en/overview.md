@@ -4,12 +4,12 @@ title: CyNM overview
 description: Choose a material representation and start a CPU or Vulkan integration.
 section: Manual
 order: 0
-revision: 1
+revision: 2
 ---
 
 ## Choose a workflow {#getting-started}
 
-CyNM 0.1.0 is a C++20 material library built on unmodified CyNNL v0.2. It supplies neural material evaluation, a C++ offline baker and an optional Slang/Vulkan 1.3 runtime. The host renderer owns its device, light loop, scene and path scheduling.
+CyNM 0.2.0 is a C++20 material library built on unmodified CyNNL 0.3. It supplies neural material evaluation, a C++ offline baker and an optional Slang/Vulkan 1.3 runtime. The host renderer owns its device, light loop, scene and path scheduling.
 
 - [Build and bake a first material](doc:quickstart#first-material) without a GPU SDK.
 - [Distill a reference](doc:baking) and choose a network profile.

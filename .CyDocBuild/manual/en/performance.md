@@ -5,7 +5,7 @@ description: Interpret material timings and generate raster/path sphere images.
 section: Manual
 parent: overview
 order: 10
-revision: 1
+revision: 2
 ---
 
 ## Benchmark material evaluation {#timings}
@@ -15,7 +15,7 @@ build/vk-release/cynm-bench --backend gpu --csv gpu.csv
 build/cpu-release/cynm-bench --backend cpu --samples 4096 --csv cpu.csv
 ```
 
-GPU defaults to 1080p and 1440p sample counts, all three profiles, both modes and detected backends. Device-local input staging finishes before timing. Queries bracket fused inference and material decoding, including chunking. Pipeline creation, upload and CPU submission are excluded. Rows contain median/min/max of seven measurements after two warm-ups. These are material costs, not total renderer frame times.
+GPU defaults to 1080p and 1440p sample counts, all three profiles, both modes and detected backends. Device-local input staging finishes before timing. Queries bracket CyNNL batch inference (recordInfer) and the CyNM decode pass, including chunking. Pipeline creation, upload and CPU submission are excluded. Rows contain median/min/max of seven measurements after two warm-ups. These are material costs, not total renderer frame times.
 
 CPU rows measure batches; FP16/INT8 rows emulate those precisions. CPU neural rows time Encoding+MLP only, so they are not directly comparable to GPU rows with decoding.
 
@@ -25,14 +25,16 @@ CoopVec median milliseconds, device-local buffers:
 
 | Mode / profile | 1080p | 1440p |
 | --- | ---: | ---: |
-| Parametric / Tiny | 2.169 | 4.171 |
-| Parametric / Small | 2.725 | 4.762 |
-| Parametric / Medium | 4.785 | 8.784 |
-| BRDF / Tiny | 0.791 | 1.647 |
-| BRDF / Small | 1.347 | 2.234 |
-| BRDF / Medium | 3.078 | 5.614 |
+| Parametric / Tiny | 1.584 | 2.904 |
+| Parametric / Small | 2.053 | 4.116 |
+| Parametric / Medium | 4.432 | 8.287 |
+| BRDF / Tiny | 0.780 | 1.633 |
+| BRDF / Small | 1.385 | 2.189 |
+| BRDF / Medium | 3.096 | 5.633 |
 
-The simple GGX baseline measures about 0.142 / 0.250 ms and the compact procedural graph about 0.143 / 0.251 ms. These references do not demonstrate a neural speedup. Profile throughput uses untrained networks and does not establish a trained quality/performance frontier. Other hardware must be measured independently. The repository includes all FP16/DP4a/CoopMat/CoopVec rows in benchmarks/rtx3090.csv.
+With CyNNL 0.3, every row is faster than with 0.2 or within measurement noise of it; FP16 and DP4a gain most on Medium (2.5x to 3.7x). A fused kernel built on CyNNL's per-thread inline evaluators was measured 1.1x to 9x slower than this path, so VkNeuralMaterial does not use one.
+
+The simple GGX baseline measures about 0.146 / 0.256 ms and the compact procedural graph about 0.146 / 0.256 ms. These references do not demonstrate a neural speedup. Profile throughput uses untrained networks and does not establish a trained quality/performance frontier. Other hardware must be measured independently. The repository includes all FP16/DP4a/CoopMat/CoopVec rows in benchmarks/rtx3090.csv.
 
 ## Export sphere images {#render}
 

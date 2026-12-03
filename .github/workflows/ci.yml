@@ -38,6 +38,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: MrMybal/CyNNL
+          token: ${{ secrets.CYNNL_READ_TOKEN }}
           ref: ${{ env.CYNNL_REF }}
           path: CyNNL
       - if: runner.os == 'Windows'
@@ -62,6 +63,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: MrMybal/CyNNL
+          token: ${{ secrets.CYNNL_READ_TOKEN }}
           ref: ${{ env.CYNNL_REF }}
           path: CyNNL
       - run: sudo apt-get update && sudo apt-get install -y ninja-build mesa-vulkan-drivers libvulkan-dev
@@ -93,6 +95,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: MrMybal/CyNNL
+          token: ${{ secrets.CYNNL_READ_TOKEN }}
           ref: ${{ env.CYNNL_REF }}
           path: CyNNL
       - if: runner.os == 'Windows'

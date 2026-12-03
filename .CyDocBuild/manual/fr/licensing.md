@@ -5,12 +5,12 @@ description: Conserver les notices de la bibliothèque et des dépendances docum
 section: Manuel
 parent: overview
 order: 12
-sourceRevision: 1
+sourceRevision: 2
 ---
 
 ## CyNM et ses dépendances {#licenses}
 
-CyNM est sous licence MIT. CyNNL v0.2 est une dépendance MIT requise. La compilation Vulkan optionnelle utilise Vulkan-Headers avec ses notices MIT/Apache-2.0, le chargeur MIT volk et Slang avec ses notices MIT et de composants. Aucun SDK propriétaire de matériaux neuronaux n’est inclus.
+CyNM est sous licence MIT. CyNNL 0.3 est une dépendance MIT requise. La compilation Vulkan optionnelle utilise Vulkan-Headers avec ses notices MIT/Apache-2.0, le chargeur MIT volk et Slang avec ses notices MIT et de composants. Aucun SDK propriétaire de matériaux neuronaux n’est inclus.
 
 CyDoc 0.2.0 fournit le lecteur généré sous MIT. Les notices de marked, Prism et esbuild accompagnent la documentation exportée. Ces outils sont distincts du runtime d’inférence C++. Conservez les textes complets des licences et les notices de composants applicables ; un tableau récapitulatif ne les remplace pas.
 

@@ -1,13 +1,20 @@
-# CyNM 0.1.0
+# CyNM 0.2.0
 
 Source distribution. Build the library and command-line tools from the repository. No stable/alpha/beta designation or prebuilt application release has been established.
 
 ## Included
 
-- CPU evaluation and distillation; optional Vulkan inference and FP16 training through CyNNL v0.2.
+- CPU evaluation and distillation; optional Vulkan inference and FP16 training through CyNNL 0.3.
 - NeuralParametric and reciprocal NeuralBrdf modes, three profiles, four original procedural references and analytic GGX fallback.
 - `.cynm` v1 serialization, exact cosine/GGX mixture sampling, inline Slang and batched direct/indirect recording.
 - Comparative sphere rendering, timestamp benchmarks and an English/French manual generated with **CyDoc 0.2.0**.
+
+## Changes since 0.1.0
+
+- CyNNL 0.3: the device is created from `queryDeviceRequirements`, CyNM kernels use `ComputeKernel` and `cynnl_add_slang_shader`, inline Slang follows `InlineEvalDescBuffer` and `inlineInferBindings`, and indirect counts accept any 4-byte offset.
+- `VkNeuralMaterial` runs CyNNL's batch kernels then one decode pass on every backend (as fast as 0.1.0 or faster on every profile, up to 3.7×); `beginFrame` and `maxFramesInFlight` cover hosts without push descriptors.
+- GPU baking records several steps per submission and reads losses back without blocking; `skippedSteps()` reports steps the optimizer skipped.
+- `cynmEvalInlineCoopVec<HidN>` evaluates one cooperative-vector width in host shaders. CMake 3.23 is required; `CYNM_FIND_CYNNL` consumes an installed CyNNL.
 
 ## Representation and platform limits
 
@@ -15,7 +22,7 @@ Mode 2 modulates a fixed analytic envelope and cannot represent arbitrary BRDFs 
 
 The references have distinct parametric and reciprocal BRDF contracts. Their compact graphs do not demonstrate a neural runtime advantage. The example path renderer traces a convex sphere to a procedural HDR environment, rather than a general multi-object scene. There is no general external material-graph importer or HDR-file loader.
 
-Medium uses 3×64 because CyNNL v0.2 does not support width 48. GPU training uses FP16. CPU inference shares mutable network scratch: use separate instances per worker or serialize calls. Vulkan resources and their context must outlive submitted work.
+Medium keeps 3×64 so existing assets stay valid. GPU training uses FP16. CPU inference is reentrant since CyNNL 0.3 and allocates its scratch per call. Vulkan resources and their context must outlive submitted work.
 
 Local development covered Windows x64 and an RTX 3090. Linux, ARM64, AMD and Lavapipe need target validation; the CI configuration is not a compatibility guarantee. Files are intended for trusted asset pipelines; CRC32 is corruption detection, not authentication.
 

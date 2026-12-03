@@ -20,7 +20,7 @@ void renderGpu(VulkanHost &host, const std::filesystem::path &directory, const M
     auto pixels = make(uint64_t(size) * size * 16), fallback = make(14 * 4);
     auto fb = packParameters(brdf.fallback);
     requireVk(fallback.uploadHost(fb.data(), fb.size() * 4));
-    Compute shader(ctx, cynnl::shaders::kCynmrenderSpv, "mainRender", 7, 64);
+    Compute shader(ctx, cynm::shaders::getRenderSpv(), "mainRender", 8, 64);
     std::vector<float> output(size_t(size) * size * 4);
     const char *names[] = {"ref_heavy.ppm", "cynm_mode1_parametric.ppm", "cynm_mode2_brdf.ppm",
                            "fallback_ggx.ppm"};
@@ -30,28 +30,31 @@ void renderGpu(VulkanHost &host, const std::filesystem::path &directory, const M
                                           cynnl::ExecutionBackend::GpuFp16);
         if (!m)
             throw std::runtime_error(m.status().message);
-        auto views = m.value().inlineBuffers();
-        cynnl::vk::BufferSlice buffers[] = {views.slices,    views.gridLevels,  views.encodingHalf,
-                                            views.layers,    views.weightsHalf, pixels.slice(),
-                                            fallback.slice()};
+        std::vector<cynnl::vk::BufferSlice> buffers{m.value().inlineDesc()};
+        for (auto &b : m.value().inlineBindings().forPath(cynnl::vk::InlinePath::Fp16))
+            buffers.push_back(b);
+        buffers.push_back(pixels.slice());
+        buffers.push_back(fallback.slice());
         shader.bind(buffers);
         auto g = sanitize(brdf.guide), sg = sanitize(brdf.samplingGuide);
         struct Push {
-            uint32_t size, spp, kind, path, sliceCount, encodedDim, layers, mode;
+            uint32_t size, spp, kind, path, mode, pad0, pad1, pad2;
             float guide[4], proposal[4];
         };
+        static_assert(sizeof(Push) == 64);
         Push push{size,
                   spp,
                   kind,
                   path ? 1u : 0u,
-                  uint32_t(asset.network.config().encoding.slices.size()),
-                  asset.network.encodedDim(),
-                  asset.network.config().mlp.hiddenLayers + 1,
                   uint32_t(asset.mode),
+                  0,
+                  0,
+                  0,
                   {g.diffuseWeight, g.specRoughness, g.coatWeight, g.coatRoughness},
                   {sg.diffuseWeight, sg.specRoughness, sg.coatWeight, sg.coatRoughness}};
         requireVk(cynnl::vk::submitOneShot(ctx, host.queue(), host.pool(), [&](VkCommandBuffer cmd) {
             shader.record(cmd, &push, sizeof(push), (size + 7) / 8, (size + 7) / 8);
+            ctx.barrierToHost(cmd);
         }));
         requireVk(pixels.downloadHost(output.data(), output.size() * 4));
         std::ofstream f(directory / names[kind], std::ios::binary);

@@ -1,92 +1,73 @@
 // SPDX-License-Identifier: MIT
 #include "cynm/vk/material.hpp"
-#include "count_spv.hpp"
-#include "decode_spv.hpp"
+#include "material_count_spv.hpp"
+#include "material_decode_spv.hpp"
+#include <cynnl/vk/compute_kernel.hpp>
 #include <numeric>
 namespace cynm {
+namespace {
+struct Push {
+    uint32_t count, mode, indirect, countWord, base, chunkCount, pad0, pad1;
+    float guide[4];
+};
+static_assert(sizeof(Push) == 48);
+// Samples per chunk: recordInfer writes into one intermediate output buffer of this size.
+constexpr uint64_t kChunkSamples = 1u << 21;
+} // namespace
 struct VkNeuralMaterial::Impl {
-    const cynnl::vk::VkContext *ctx = nullptr;
+    cynnl::vk::VkContext ctx;
     cynnl::vk::VkNetwork net;
-    cynnl::vk::GpuBuffer raw, dummy, chunkCount;
+    cynnl::vk::InlineEvalDescBuffer desc;
+    cynnl::vk::ComputeKernel kernel, countKernel;
+    cynnl::vk::DescriptorArena arena;
+    cynnl::vk::GpuBuffer raw, chunkCounts, dummy;
     MaterialMode mode;
     Guide guide;
     uint32_t maxSamples = 0;
     uint32_t batchLimit = 0;
     uint64_t alignment = 1;
-    VkDescriptorSetLayout descriptors = VK_NULL_HANDLE;
-    VkPipelineLayout layout = VK_NULL_HANDLE;
-    VkPipeline pipeline = VK_NULL_HANDLE;
-    VkPipeline countPipeline = VK_NULL_HANDLE;
-    VkDescriptorPool pool = VK_NULL_HANDLE;
-    ~Impl() {
-        if (!ctx)
-            return;
-        auto &t = ctx->table();
-        auto d = ctx->device();
-        if (pool)
-            t.vkDestroyDescriptorPool(d, pool, nullptr);
-        if (pipeline)
-            t.vkDestroyPipeline(d, pipeline, nullptr);
-        if (countPipeline)
-            t.vkDestroyPipeline(d, countPipeline, nullptr);
-        if (layout)
-            t.vkDestroyPipelineLayout(d, layout, nullptr);
-        if (descriptors)
-            t.vkDestroyDescriptorSetLayout(d, descriptors, nullptr);
-    }
+    cynnl::vk::DescriptorArena *arenaPtr() { return arena.valid() ? &arena : nullptr; }
 };
 VkNeuralMaterial::VkNeuralMaterial() = default;
 VkNeuralMaterial::~VkNeuralMaterial() = default;
 VkNeuralMaterial::VkNeuralMaterial(VkNeuralMaterial &&) noexcept = default;
 VkNeuralMaterial &VkNeuralMaterial::operator=(VkNeuralMaterial &&) noexcept = default;
-namespace {
-struct Push {
-    uint32_t count, mode, indirect, reserved;
-    float guide[4];
-};
-Status vkError(const char *m) {
-    return Status::error(StatusCode::IoError, m);
-}
-} // namespace
 Result<VkNeuralMaterial> VkNeuralMaterial::create(const cynnl::vk::VkContext &ctx, const MaterialAsset &a,
                                                   VkQueue queue, VkCommandPool cmdPool, uint32_t maxSamples,
-                                                  cynnl::ExecutionBackend backend,
-                                                  uint32_t maxDispatchSamples) {
+                                                  cynnl::ExecutionBackend backend, uint32_t maxDispatchSamples,
+                                                  uint32_t maxFramesInFlight) {
     auto st = validateAsset(a);
     if (!st)
         return st;
-    if (!maxSamples || maxSamples > 16u * 1024 * 1024)
-        return Status::error(StatusCode::InvalidArgument, "Invalid inference capacity");
+    if (!ctx.valid() || !maxSamples || maxSamples > 16u * 1024 * 1024)
+        return Status::error(StatusCode::InvalidArgument, "Invalid context or inference capacity");
     VkNeuralMaterial m;
     m.impl_ = std::make_unique<Impl>();
     auto &p = *m.impl_;
-    p.ctx = &ctx;
+    p.ctx = ctx;
     p.mode = a.mode;
     p.guide = sanitize(a.guide);
     p.maxSamples = maxSamples;
-    VkPhysicalDeviceProperties properties{};
-    vkGetPhysicalDeviceProperties(ctx.physicalDevice(), &properties);
-    p.alignment = std::max(uint64_t(1), uint64_t(properties.limits.minStorageBufferOffsetAlignment));
+    const auto &limits = ctx.limits();
+    p.alignment = std::max<uint64_t>(1, limits.minStorageBufferOffsetAlignment);
     const uint64_t inputStride = inputDimension(a.mode) * 4, outputStride = outputDimension(a.mode) * 4;
+    // Chunks start on aligned input and output offsets and stay below maxStorageBufferRange.
     const uint64_t alignSamples = std::lcm(p.alignment / std::gcd(p.alignment, inputStride),
                                            p.alignment / std::gcd(p.alignment, outputStride));
-    uint64_t limit = std::min(uint64_t(65535), uint64_t(properties.limits.maxComputeWorkGroupCount[0])) * 32;
-    limit = std::min(limit,
-                     uint64_t(properties.limits.maxStorageBufferRange) / std::max(inputStride, outputStride));
+    uint64_t limit = uint64_t(limits.maxStorageBufferRange) / std::max(inputStride, outputStride);
     if (maxDispatchSamples)
         limit = std::min(limit, uint64_t(maxDispatchSamples));
-    limit = (limit / alignSamples) * alignSamples;
-    if (!limit)
-        return Status::error(StatusCode::Unsupported,
-                             "Dispatch capacity is smaller than descriptor alignment");
-    p.batchLimit = uint32_t(std::min(limit, uint64_t(maxSamples)));
+    auto alignedLimit = [&](uint64_t l) { return std::min((l / alignSamples) * alignSamples, uint64_t(maxSamples)); };
+    if (!alignedLimit(limit))
+        return Status::error(StatusCode::Unsupported, "Dispatch capacity is smaller than descriptor alignment");
     cynnl::vk::VkNetworkCreateInfo info;
     info.config = a.network.config();
-    info.maxInferBatchSize = p.batchLimit;
+    info.maxInferBatchSize = uint32_t(alignedLimit(std::min(limit, kChunkSamples)));
     info.maxTrainBatchSize = 1;
     info.enableTraining = false;
     info.enableFusedInference = true;
     info.inferBackend = backend;
+    info.maxFramesInFlight = maxFramesInFlight;
     auto net = cynnl::vk::VkNetwork::create(ctx, info);
     if (!net)
         return net.status();
@@ -94,78 +75,59 @@ Result<VkNeuralMaterial> VkNeuralMaterial::create(const cynnl::vk::VkContext &ct
     st = p.net.uploadFromCpu(queue, cmdPool, a.network);
     if (!st)
         return st;
-    auto raw =
-        cynnl::vk::GpuBuffer::create(ctx, uint64_t(p.batchLimit) * outputDimension(a.mode) * 4,
-                                     VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
-    if (!raw)
-        return raw.status();
-    p.raw = std::move(raw.value());
-    auto dummy = cynnl::vk::GpuBuffer::create(ctx, 4, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
-                                              VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
-                                                  VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+    auto desc = cynnl::vk::InlineEvalDescBuffer::create(ctx, p.net, true);
+    if (!desc)
+        return desc.status();
+    p.desc = std::move(desc.value());
+    // CyNNL's batch kernels (recordInfer) then one decode pass: on an RTX 3090 this beats a fused kernel
+    // built on the per-thread inline evaluators by 1.1x to 9x on FP16, DP4a and CoopVec, every profile.
+    p.batchLimit = info.maxInferBatchSize;
+    auto makeKernel = [&](std::span<const uint32_t> spirv, const char *entry,
+                          uint32_t buffers) -> Result<cynnl::vk::ComputeKernel> {
+        cynnl::vk::ComputeKernelDesc kd;
+        kd.spirv = spirv;
+        kd.entryPoint = entry;
+        kd.storageBufferCount = buffers;
+        kd.pushConstantBytes = sizeof(Push);
+        return cynnl::vk::ComputeKernel::create(ctx, kd);
+    };
+    auto kernel = makeKernel(cynm::shaders::getMaterialDecodeSpv(), "mainDecodeRaw", 4);
+    if (!kernel)
+        return kernel.status();
+    p.kernel = std::move(kernel.value());
+    auto storage = [&](uint64_t bytes) {
+        return cynnl::vk::GpuBuffer::create(ctx, bytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+                                            VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+    };
+    // Bound in place of the count slice by direct calls; never read.
+    auto dummy = storage(4);
     if (!dummy)
         return dummy.status();
     p.dummy = std::move(dummy.value());
-    auto counter = cynnl::vk::GpuBuffer::create(ctx, 4, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
-                                                VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
-    if (!counter)
-        return counter.status();
-    p.chunkCount = std::move(counter.value());
-    uint32_t zero = 0;
-    st = p.dummy.uploadHost(&zero, 4);
-    if (!st)
-        return st;
-    auto &t = ctx.table();
-    auto d = ctx.device();
-    VkDescriptorSetLayoutBinding bindings[4]{};
-    for (uint32_t i = 0; i < 4; i++)
-        bindings[i] = {i, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
-    VkDescriptorSetLayoutCreateInfo ds{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
-    ds.bindingCount = 4;
-    ds.pBindings = bindings;
-    if (t.vkCreateDescriptorSetLayout(d, &ds, nullptr, &p.descriptors) != VK_SUCCESS)
-        return vkError("Decode descriptor layout creation failed");
-    VkPushConstantRange range{VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(Push)};
-    VkPipelineLayoutCreateInfo pl{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
-    pl.setLayoutCount = 1;
-    pl.pSetLayouts = &p.descriptors;
-    pl.pushConstantRangeCount = 1;
-    pl.pPushConstantRanges = &range;
-    if (t.vkCreatePipelineLayout(d, &pl, nullptr, &p.layout) != VK_SUCCESS)
-        return vkError("Decode pipeline layout creation failed");
-    VkShaderModuleCreateInfo sm{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
-    sm.codeSize = sizeof(cynnl::shaders::kCynmDecodeSpv);
-    sm.pCode = cynnl::shaders::kCynmDecodeSpv;
-    VkShaderModule shader;
-    if (t.vkCreateShaderModule(d, &sm, nullptr, &shader) != VK_SUCCESS)
-        return vkError("Decode shader creation failed");
-    VkComputePipelineCreateInfo pc{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
-    pc.layout = p.layout;
-    pc.stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
-    pc.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
-    pc.stage.module = shader;
-    pc.stage.pName = "mainDecode";
-    auto result = t.vkCreateComputePipelines(d, VK_NULL_HANDLE, 1, &pc, nullptr, &p.pipeline);
-    t.vkDestroyShaderModule(d, shader, nullptr);
-    if (result != VK_SUCCESS)
-        return vkError("Decode compute pipeline creation failed");
-    sm.codeSize = sizeof(cynnl::shaders::kCynmCountSpv);
-    sm.pCode = cynnl::shaders::kCynmCountSpv;
-    if (t.vkCreateShaderModule(d, &sm, nullptr, &shader) != VK_SUCCESS)
-        return vkError("Chunk count shader creation failed");
-    pc.stage.module = shader;
-    pc.stage.pName = "mainChunkCount";
-    result = t.vkCreateComputePipelines(d, VK_NULL_HANDLE, 1, &pc, nullptr, &p.countPipeline);
-    t.vkDestroyShaderModule(d, shader, nullptr);
-    if (result != VK_SUCCESS)
-        return vkError("Chunk count pipeline creation failed");
-    VkDescriptorPoolSize ps{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 4096};
-    VkDescriptorPoolCreateInfo pool{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
-    pool.maxSets = 1024;
-    pool.poolSizeCount = 1;
-    pool.pPoolSizes = &ps;
-    if (t.vkCreateDescriptorPool(d, &pool, nullptr, &p.pool) != VK_SUCCESS)
-        return vkError("Decode descriptor pool creation failed");
+    {
+        auto count = makeKernel(cynm::shaders::getMaterialCountSpv(), "mainChunkCount", 4);
+        if (!count)
+            return count.status();
+        p.countKernel = std::move(count.value());
+        auto raw = storage(uint64_t(p.batchLimit) * outputStride);
+        if (!raw)
+            return raw.status();
+        p.raw = std::move(raw.value());
+        auto counts = storage(4ull * ((maxSamples + p.batchLimit - 1) / p.batchLimit));
+        if (!counts)
+            return counts.status();
+        p.chunkCounts = std::move(counts.value());
+    }
+    if (!p.kernel.usesPushDescriptors()) {
+        cynnl::vk::DescriptorArenaDesc ad;
+        ad.maxBuffersPerSet = 4;
+        if (maxFramesInFlight)
+            ad.frameSlots = maxFramesInFlight;
+        auto arena = cynnl::vk::DescriptorArena::create(ctx, ad);
+        if (!arena)
+            return arena.status();
+        p.arena = std::move(arena.value());
+    }
     return m;
 }
 Status VkNeuralMaterial::recordEvalParametric(VkCommandBuffer cmd, cynnl::vk::BufferSlice in,
@@ -183,7 +145,8 @@ Status VkNeuralMaterial::recordEvalBrdf(VkCommandBuffer cmd, cynnl::vk::BufferSl
 Status VkNeuralMaterial::recordEvalBrdfIndirect(VkCommandBuffer cmd, cynnl::vk::BufferSlice in,
                                                 cynnl::vk::BufferSlice out, cynnl::vk::BufferSlice count,
                                                 uint32_t n) {
-    if (!impl_ || impl_->mode != MaterialMode::NeuralBrdf || !count.valid() || count.size < 4)
+    if (!impl_ || impl_->mode != MaterialMode::NeuralBrdf || !count.valid() || count.size < 4 ||
+        count.offset % 4)
         return Status::error(StatusCode::InvalidArgument, "Invalid indirect BRDF call");
     return record(cmd, in, out, n, count);
 }
@@ -194,83 +157,78 @@ Status VkNeuralMaterial::record(VkCommandBuffer cmd, cynnl::vk::BufferSlice in, 
         return Status::success();
     const uint64_t inputStride = inputDimension(p.mode) * 4, outputStride = outputDimension(p.mode) * 4;
     if (!cmd || n > p.maxSamples || !in.valid() || !out.valid() || in.size < uint64_t(n) * inputStride ||
-        out.size < uint64_t(n) * outputStride || in.offset % p.alignment || out.offset % p.alignment ||
-        (indirect.valid() && indirect.offset % p.alignment))
+        out.size < uint64_t(n) * outputStride || in.offset % p.alignment || out.offset % p.alignment)
         return Status::error(StatusCode::OutOfRange, "Invalid buffer extents, alignment or dispatch size");
-    auto &t = p.ctx->table();
-    auto dispatch = [&](VkPipeline pipeline, const cynnl::vk::BufferSlice *slices, const Push &push,
-                        uint32_t groups) -> Status {
-        VkDescriptorSetAllocateInfo alloc{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
-        alloc.descriptorPool = p.pool;
-        alloc.descriptorSetCount = 1;
-        alloc.pSetLayouts = &p.descriptors;
-        VkDescriptorSet set;
-        if (t.vkAllocateDescriptorSets(p.ctx->device(), &alloc, &set) != VK_SUCCESS)
-            return vkError("Decode descriptors exhausted; recycle after fence");
-        VkDescriptorBufferInfo buffers[4];
-        VkWriteDescriptorSet writes[4]{};
-        for (uint32_t i = 0; i < 4; i++) {
-            buffers[i] = {slices[i].buffer, slices[i].offset, slices[i].size};
-            writes[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-            writes[i].dstSet = set;
-            writes[i].dstBinding = i;
-            writes[i].descriptorCount = 1;
-            writes[i].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-            writes[i].pBufferInfo = &buffers[i];
-        }
-        t.vkUpdateDescriptorSets(p.ctx->device(), 4, writes, 0, nullptr);
-        t.vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
-        t.vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, p.layout, 0, 1, &set, 0, nullptr);
-        t.vkCmdPushConstants(cmd, p.layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(push), &push);
-        t.vkCmdDispatch(cmd, groups, 1, 1);
-        return Status::success();
-    };
-    for (uint32_t base = 0; base < n;) {
-        const uint32_t count = std::min(p.batchLimit, n - base);
+    // Count slices only need 4-byte offsets: bind the aligned range around the word.
+    cynnl::vk::BufferSlice countBinding = p.dummy.slice();
+    uint32_t countWord = 0;
+    if (indirect.valid()) {
+        const uint64_t aligned = indirect.offset - indirect.offset % p.alignment;
+        countBinding = {indirect.buffer, aligned, indirect.offset - aligned + 4};
+        countWord = uint32_t((indirect.offset - aligned) / 4);
+    }
+    Push push{0,
+              uint32_t(p.mode),
+              indirect.valid() ? 1u : 0u,
+              countWord,
+              0,
+              0,
+              0,
+              0,
+              {p.guide.diffuseWeight, p.guide.specRoughness, p.guide.coatWeight, p.guide.coatRoughness}};
+    const uint32_t chunks = (n + p.batchLimit - 1) / p.batchLimit;
+    auto &ctx = p.ctx;
+    // Our kernels read host inputs directly: same entry barrier as CyNNL's record* calls.
+    ctx.barrierAllComputeTransfer(cmd);
+    if (indirect.valid() && chunks > 1) {
+        // One pass writes every chunk's clamped count; chunk k reads the word at offset 4k.
+        Push count = push;
+        count.count = p.batchLimit;
+        count.chunkCount = chunks;
+        cynnl::vk::BufferSlice countSlices[4] = {p.dummy.slice(), p.dummy.slice(), p.chunkCounts.slice(),
+                                            countBinding};
+        auto st = p.countKernel.bind(cmd, countSlices, &count, sizeof(count), p.arenaPtr());
+        if (!st)
+            return st;
+        p.countKernel.dispatch(cmd, (chunks + 63) / 64);
+    }
+    for (uint32_t k = 0; k < chunks; k++) {
+        const uint32_t base = k * p.batchLimit, count = std::min(p.batchLimit, n - base);
         cynnl::vk::BufferSlice input{in.buffer, in.offset + uint64_t(base) * inputStride,
                                      uint64_t(count) * inputStride};
         cynnl::vk::BufferSlice output{out.buffer, out.offset + uint64_t(base) * outputStride,
                                       uint64_t(count) * outputStride};
-        Push push{count,
-                  uint32_t(p.mode),
-                  indirect.valid() ? 1u : 0u,
-                  base,
-                  {p.guide.diffuseWeight, p.guide.specRoughness, p.guide.coatWeight, p.guide.coatRoughness}};
-        auto countSlice = p.dummy.slice();
-        if (indirect.valid()) {
-            cynnl::vk::BufferSlice counts[4] = {p.dummy.slice(), p.dummy.slice(), p.chunkCount.slice(),
-                                                indirect};
-            auto st = dispatch(p.countPipeline, counts, push, 1);
-            if (!st)
-                return st;
-            p.ctx->barrierComputeToIndirectAndCompute(cmd);
-            countSlice = p.chunkCount.slice();
-            p.net.recordInferIndirect(cmd, input, p.raw.slice(), countSlice, count);
-        } else
-            p.net.recordInfer(cmd, input, p.raw.slice(), count);
-        p.ctx->barrierComputeToCompute(cmd);
-        cynnl::vk::BufferSlice slices[4] = {input, p.raw.slice(), output, countSlice};
-        auto st = dispatch(p.pipeline, slices, push, (count + 63) / 64);
+        push.count = count;
+        push.base = base;
+        auto raw = p.raw.slice(0, uint64_t(count) * outputStride);
+        Status st = indirect.valid() ? p.net.recordInferIndirect(
+                                           cmd, input, raw, chunks > 1 ? p.chunkCounts.slice(4ull * k, 4) : indirect,
+                                           count)
+                                     : p.net.recordInfer(cmd, input, raw, count);
         if (!st)
             return st;
-        p.ctx->barrierComputeToCompute(cmd);
-        base += count;
+        ctx.barrierComputeToCompute(cmd);
+        cynnl::vk::BufferSlice decode[4] = {input, raw, output, countBinding};
+        st = p.kernel.bind(cmd, decode, &push, sizeof(push), p.arenaPtr());
+        if (!st)
+            return st;
+        p.kernel.dispatchLinear(cmd, (count + 63) / 64);
     }
+    ctx.barrierComputeToCompute(cmd);
     return Status::success();
 }
-Status VkNeuralMaterial::recycleDescriptors() {
+void VkNeuralMaterial::beginFrame(uint32_t slot) {
     if (!impl_)
-        return Status::error(StatusCode::InvalidArgument, "Empty material");
-    return impl_->ctx->table().vkResetDescriptorPool(impl_->ctx->device(), impl_->pool, 0) == VK_SUCCESS
-               ? Status::success()
-               : vkError("Descriptor reset failed");
+        return;
+    impl_->net.beginFrame(slot);
+    if (impl_->arena.valid())
+        impl_->arena.beginFrame(slot);
 }
-InlineBuffers VkNeuralMaterial::inlineBuffers(bool ema) const {
-    auto &n = impl_->net;
-    return {n.encodingSlicesBuffer(),     n.gridLevelsBuffer(),           n.encodingParamsHalfBuffer(ema),
-            n.mlpLayerDescsBuffer(),      n.mlpFp16WeightsBuffer(ema),    n.mlpInt8WeightsBuffer(ema),
-            n.mlpInt8ScalesBuffer(ema),   n.mlpCoopVecLayerDescsBuffer(), n.mlpCoopVecWeightsBuffer(ema),
-            n.mlpCoopVecBiasesBuffer(ema)};
+cynnl::vk::BufferSlice VkNeuralMaterial::inlineDesc() const {
+    return impl_->desc.slice();
+}
+cynnl::vk::InlineInferBindings VkNeuralMaterial::inlineBindings() const {
+    return cynnl::vk::inlineInferBindings(impl_->net, true);
 }
 const cynnl::vk::VkNetwork &VkNeuralMaterial::network() const {
     return impl_->net;

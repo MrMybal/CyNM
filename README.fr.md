@@ -33,19 +33,19 @@ La peinture automobile, le velours irisé, le métal brossé et le tissu tissé 
 ## Fonctionnalités
 
 - `cynm::core` et `cynm::bake` utilisables sur CPU seul, sans besoin de Vulkan, Slang, Python, CUDA ou PyTorch.
-- Distillation CPU/GPU via CyNNL v0.2 inchangé : MultiResGrid2D, SH2, OneBlob, Adam, EMA et QAT optionnel.
-- Inférence Vulkan fusionnée FP16, DP4a, CoopMat et CoopVec, compteurs indirects et BufferSlices actifs sans copie pour Slang inline.
+- Distillation CPU/GPU via CyNNL 0.3 inchangé : MultiResGrid2D, SH2, OneBlob, Adam, EMA et QAT optionnel.
+- Inférence Vulkan FP16, DP4a, CoopMat et CoopVec par les kernels par lots de CyNNL, compteurs indirects et BufferSlices actifs sans copie pour Slang inline.
 - Assets `.cynm` versionnés avec CRC32, réseau `.cynnl` embarqué, valeurs PBR de repli, enveloppe énergétique et guide d’échantillonnage ajusté.
-- Profils Tiny 2×16, Small 2×32 et Medium **3×64**. CyNNL v0.2 ne prend pas en charge la largeur 48.
+- Profils Tiny 2×16, Small 2×32 et Medium **3×64**. Medium garde 3×64 pour que les assets existants restent valides ; CyNNL 0.3 accepte aussi la largeur 48.
 - Échantillonnage cosinus/GGX exact, repli analytique, benchmarks CSV et exports comparatifs de sphères en PPM.
 
 ---
 
 ## Installation
 
-Prévoyez un compilateur C++20, CMake 3.22+ et Ninja. La compilation Vulkan demande aussi un périphérique/pilote Vulkan 1.3 et Slang ; la compilation CPU n’en a pas besoin. Sous Windows, partez d’un terminal développeur Visual Studio x64. Aucun téléchargement applicatif CyNM précompilé n’est fourni.
+Prévoyez un compilateur C++20, CMake 3.23+ et Ninja. La compilation Vulkan demande aussi un périphérique/pilote Vulkan 1.3 et Slang ; la compilation CPU n’en a pas besoin. Sous Windows, partez d’un terminal développeur Visual Studio x64. Aucun téléchargement applicatif CyNM précompilé n’est fourni.
 
-Clonez CyNNL à côté de CyNM, ou définissez `CYNNL_DIR` vers un checkout v0.2 existant :
+Clonez CyNNL à côté de CyNM, ou définissez `CYNNL_DIR` vers un checkout 0.3 existant (ou configurez avec `-DCYNM_FIND_CYNNL=ON` et un `CMAKE_PREFIX_PATH` vers un CyNNL 0.3 installé) :
 
 ```sh
 git clone https://github.com/MrMybal/CyNNL.git
@@ -98,7 +98,7 @@ CyNM utilise la [licence MIT](LICENSE). Conservez les notices tierces applicable
 
 | Bibliothèque · sources | Licence · texte | Utilisation / périmètre |
 | --- | --- | --- |
-| [CyNNL v0.2](https://github.com/MrMybal/CyNNL) | [MIT](https://github.com/MrMybal/CyNNL/blob/main/LICENSE) | Inférence et entraînement neuronaux C++ ; requis |
+| [CyNNL 0.3](https://github.com/MrMybal/CyNNL) | [MIT](https://github.com/MrMybal/CyNNL/blob/main/LICENSE) | Inférence et entraînement neuronaux C++ ; requis |
 | [Vulkan-Headers 1.4.309](https://github.com/KhronosGroup/Vulkan-Headers/tree/v1.4.309) | [Notices MIT / Apache-2.0](https://github.com/KhronosGroup/Vulkan-Headers/tree/v1.4.309/LICENSES) | En-têtes de la compilation Vulkan optionnelle |
 | [volk](https://github.com/zeux/volk/tree/vulkan-sdk-1.4.309.0) | [MIT](https://github.com/zeux/volk/blob/vulkan-sdk-1.4.309.0/LICENSE.md) | Chargeur Vulkan optionnel |
 | [Slang 2026.23](https://github.com/shader-slang/slang/releases/tag/v2026.23) | [MIT et notices des composants](https://github.com/shader-slang/slang/blob/v2026.23/LICENSE) | Compilateur de shaders GPU à la compilation |
