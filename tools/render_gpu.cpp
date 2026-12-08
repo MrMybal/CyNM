@@ -27,7 +27,8 @@ void renderGpu(VulkanHost &host, const std::filesystem::path &directory, const M
     // Kinds 0 (reference) and 3 (analytic fallback) never read the network: they bind the BRDF
     // material's views, so only the two neural materials are created.
     auto createMaterial = [&](const MaterialAsset &asset) {
-        auto m = VkNeuralMaterial::create(ctx, asset, host.queue(), host.pool(), 1, cynnl::ExecutionBackend::GpuFp16);
+        auto m = VkNeuralMaterial::createAndUpload(ctx, asset, host.queue(), host.pool(),
+                                                  {.maxSamples = 1, .backend = cynnl::ExecutionBackend::GpuFp16});
         if (!m)
             throw std::runtime_error(m.status().message);
         return std::move(m.value());

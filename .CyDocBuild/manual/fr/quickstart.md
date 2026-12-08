@@ -5,12 +5,12 @@ description: Compiler les outils CPU et produire un premier asset de peinture au
 section: Manuel
 parent: overview
 order: 1
-sourceRevision: 3
+sourceRevision: 4
 ---
 
 ## Compiler les outils CPU {#build}
 
-Prévoyez C++20, CMake 3.23+ et Ninja. Clonez CyNNL 0.3 à côté de CyNM ; CYNNL_DIR vaut par défaut ../CyNNL. Pour utiliser un CyNNL installé, configurez avec -DCYNM_FIND_CYNNL=ON et ajoutez son préfixe à CMAKE_PREFIX_PATH. Un terminal développeur Visual Studio x64 fournit le compilateur sous Windows. La configuration CPU ne demande ni Vulkan, ni Slang, ni Python, ni CUDA, ni PyTorch.
+Prévoyez C++20, CMake 3.23+ et Ninja. Clonez CyNNL 0.4 à côté de CyNM ; CYNNL_DIR vaut par défaut ../CyNNL. Pour utiliser un CyNNL installé, configurez avec -DCYNM_FIND_CYNNL=ON et ajoutez son préfixe à CMAKE_PREFIX_PATH. Un terminal développeur Visual Studio x64 fournit le compilateur sous Windows. La configuration CPU ne demande ni Vulkan, ni Slang, ni Python, ni CUDA, ni PyTorch.
 
 ```sh
 cmake --preset cpu-release
@@ -41,7 +41,7 @@ cmake --build --preset vk-release --parallel
 ctest --preset vk-release
 ```
 
-CyNNL recherche ou télécharge les versions fixées de Vulkan-Headers, volk et Slang. Passez CYNNL_SLANGC_PATH pour choisir un slangc installé. L’exécution demande un périphérique Vulkan 1.3 et les fonctionnalités compatibles activées. CYNM_VK_DEVICE filtre les périphériques des CLI et tests par sous-chaîne sensible à la casse.
+CyNNL contient Vulkan-Headers et volk dans son dossier third_party, et recherche ou télécharge la version fixée de Slang. Passez CYNNL_SLANGC_PATH pour choisir un slangc installé (Cyngine utilise slangc 2026.23.1). CYNM_EMBED_SPIRV=OFF construit cynm_vk sans SPIR-V intégré : l’hôte fournit alors les programmes à l’exécution (voir [Programmes de shader](doc:shaders#programs)) ; docs/BuildManifest.md les liste. L’exécution demande un périphérique Vulkan 1.3 et les fonctionnalités compatibles activées. CYNM_VK_DEVICE filtre les périphériques des CLI et tests par sous-chaîne sensible à la casse.
 
 ## Intégration CMake {#cmake}
 
@@ -53,6 +53,6 @@ target_link_libraries(my_renderer PRIVATE cynm::core)
 
 Utilisez cynm::bake pour la distillation et cynm::vk pour l’évaluation Vulkan. Les bibliothèques sont statiques. CYNM_BUILD_TESTS et CYNM_BUILD_TOOLS contrôlent les cibles supplémentaires.
 
-Avec un CyNNL installé (-DCYNM_FIND_CYNNL=ON), CYNM_INSTALL est activé par défaut : cmake --install fournit un paquet CyNM pour find_package(CyNM 0.2 CONFIG COMPONENTS vk), avec les cibles cynm::core, cynm::bake et cynm::vk et la variable CYNM_PUBLIC_SLANG_DIR pour slangc. Un CyNNL consommé par add_subdirectory n’est pas exporté : CyNM n’est alors pas installable.
+Avec un CyNNL installé (-DCYNM_FIND_CYNNL=ON), CYNM_INSTALL est activé par défaut : cmake --install fournit un paquet CyNM pour find_package(CyNM 0.3 CONFIG COMPONENTS vk), avec les cibles cynm::core, cynm::bake et cynm::vk et la variable CYNM_PUBLIC_SLANG_DIR pour slangc. Un CyNNL consommé par add_subdirectory n’est pas exporté : CyNM n’est alors pas installable.
 
-CYNM_SANITIZE=ON compile tout, CyNNL compris, avec AddressSanitizer (et UndefinedBehaviorSanitizer hors MSVC). CYNM_BUILD_FUZZERS=ON est une build dédiée Clang ou MSVC, outils et tests désactivés, qui produit cynm-fuzz-deserialize, une cible libFuzzer pour cynm::deserialize ; donnez-lui quelques fichiers .cynm comme corpus initial. Le code CyNNL n’est ni dupliqué ni modifié. Windows x64 et RTX 3090 sont les cibles de développement local ; les autres plateformes demandent une validation sur le matériel prévu.
+CYNM_SANITIZE=ON compile tout, CyNNL compris, avec AddressSanitizer (et UndefinedBehaviorSanitizer hors MSVC). CYNM_BUILD_FUZZERS=ON est une build dédiée Clang ou MSVC, outils et tests désactivés, qui produit cynm-fuzz-deserialize, une cible libFuzzer pour cynm::deserialize ; donnez-lui quelques fichiers .cynm comme corpus initial. CYNM_CYNGINE_STRICT=ON (Clang seulement) ajoute les options de compilation de Cyngine (avertissements en erreurs, pas de contraction flottante, /MD) ; CYNM_CYNGINE_TIER=Debug|Development|Test|Shipping reproduit en plus un palier du moteur, et scripts/validate_cyngine.py construit et teste les quatre paliers avec la chaîne d’outils du moteur. Le code CyNNL n’est ni dupliqué ni modifié. Windows x64 et RTX 3090 sont les cibles de développement local ; les autres plateformes demandent une validation sur le matériel prévu.

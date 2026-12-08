@@ -5,7 +5,7 @@ description: Interpret material timings and generate raster/path sphere images.
 section: Manual
 parent: overview
 order: 10
-revision: 2
+revision: 3
 ---
 
 ## Benchmark material evaluation {#timings}
@@ -32,7 +32,7 @@ CoopVec median milliseconds, device-local buffers:
 | BRDF / Small | 1.385 | 2.189 |
 | BRDF / Medium | 3.096 | 5.633 |
 
-With CyNNL 0.3, every row is faster than with 0.2 or within measurement noise of it; FP16 and DP4a gain most on Medium (2.5x to 3.7x). A fused kernel built on CyNNL's per-thread inline evaluators was measured 1.1x to 9x slower than this path, so VkNeuralMaterial does not use one.
+These rows were measured with CyNNL 0.3 and have not been measured again with CyNNL 0.4. With CyNNL 0.3, every row is faster than with 0.2 or within measurement noise of it; FP16 and DP4a gain most on Medium (2.5x to 3.7x). A fused kernel built on CyNNL's per-thread inline evaluators was measured 1.1x to 9x slower than this path, so VkNeuralMaterial does not use one.
 
 The simple GGX baseline measures about 0.146 / 0.256 ms and the compact procedural graph about 0.146 / 0.256 ms. These references do not demonstrate a neural speedup. Profile throughput uses untrained networks and does not establish a trained quality/performance frontier. Other hardware must be measured independently. The repository includes all FP16/DP4a/CoopMat/CoopVec rows in benchmarks/rtx3090.csv.
 

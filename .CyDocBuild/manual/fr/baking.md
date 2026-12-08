@@ -5,7 +5,7 @@ description: Choisir mode, profil, backend et réglages de qualité pour un asse
 section: Manuel
 parent: overview
 order: 2
-sourceRevision: 2
+sourceRevision: 3
 ---
 
 ## Choisir une recette {#options}
@@ -41,4 +41,4 @@ if (result) {
 }
 ```
 
-Pour entraîner sur GPU, incluez cynm/bake/gpu.hpp, construisez GpuTraining(ctx, queue, pool), choisissez le backend Gpu et passez son adresse comme troisième argument de distill. Le contexte, la file et le pool appartiennent à l’application et doivent vivre plus longtemps que l’entraîneur. Les références du CLI sont intégrées ; aucun importeur général de graphes de matériaux externes n’est fourni.
+Pour entraîner sur GPU, incluez cynm/bake/gpu.hpp, construisez GpuTraining(ctx, queue), choisissez le backend Gpu et passez son adresse comme troisième argument de distill. Le contexte et la file appartiennent à l’application et doivent vivre plus longtemps que l’entraîneur. Le baking est un chemin hors ligne : l’entraîneur soumet lui-même sur cette file et attend son propre travail, et déplace les poids avec les formes record de CyNNL (recordUploadFromCpu, recordDownloadToCpu, recordTrainStateReadback) depuis un buffer de staging qui lui appartient. Les références du CLI sont intégrées ; aucun importeur général de graphes de matériaux externes n’est fourni.

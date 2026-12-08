@@ -21,6 +21,50 @@ public struct CynmPbrParameters {public float3 albedo;public float2 normalTangen
 public CynmPbrParameters cynmDecodeParameters(float raw[CYNNL_MAX_HIDDEN]){CynmPbrParameters p;p.albedo=saturate(float3(raw[0],raw[1],raw[2]));p.normalTangent=clamp(2*float2(raw[3],raw[4])-1,-.8,.8);p.roughness=clamp(float2(raw[5],raw[6]),.08,1.);p.metallic=saturate(raw[7]);p.clearcoat=saturate(raw[8]);p.coatRoughness=clamp(raw[9],.08,1.);p.sheenTint=saturate(float3(raw[10],raw[11],raw[12]));p.sheenRoughness=clamp(raw[13],.08,1.);return p;}
 public float3 cynmEvalPbr(CynmPbrParameters p,float3 wi,float3 wo){if(wi.z<=0||wo.z<=0)return float3(0);float3 h=normalize(wi+wo);float s=.25+.45*p.metallic,c=.2*p.clearcoat,t=.15*max(p.sheenTint.x,max(p.sheenTint.y,p.sheenTint.z)),d=max(0.f,1-s-c-t),f=pow(1-saturate(dot(wi,h)),5);float3 f0=lerp(float3(.04),p.albedo,p.metallic),fr=f0+(1-f0)*f;return p.albedo*(d/CYNM_PI)+fr*(s*cynmMicrofacet(wi,wo,p.roughness*p.roughness))+float3(c*(.04+.96*f)*cynmMicrofacet(wi,wo,float2(p.coatRoughness*p.coatRoughness)))+p.sheenTint*(.15*pow((1-wi.z)*(1-wo.z),p.sheenRoughness)/CYNM_PI);}
 public float3 cynmDecodeBrdf(float3 positiveOutput,float4 guide,float3 wi,float3 wo){return saturate(positiveOutput)*cynmEnvelope(guide,wi,wo);}
-// Network evaluation: cynnlEvalInlineFp16 / cynnlEvalInlineDp4a (re-exported through cynnl) with the
-// VkNeuralMaterial::inlineDesc() descriptor and inlineBindings(); then cynmDecodeParameters or
-// cynmDecodeBrdf. Cooperative vectors: import cynm_coopvec and call cynnlEvalInlineCoopVec.
+// =============================================================================================
+// Inline evaluation in host shaders (CyNM 0.3 on CyNNL 0.4's unified interface)
+// =============================================================================================
+// Frame: every direction is a unit vector in the shading (tangent) frame, x = tangent,
+// y = bitangent, z = normal, and wi and wo both point away from the surface (wo towards the viewer
+// or the previous path vertex). A host with world-space directions (Cyveyl's path hooks) converts
+// them with cynmToTangent and its shading frame. uv is the material's texture coordinate (wrapped
+// with frac); lod is the texel footprint in [0, 3] (0 = full resolution). The result is the BRDF
+// value f(wi, wo), without the cosine.
+public float3 cynmToTangent(float3 w,float3 t,float3 b,float3 n){return float3(dot(w,t),dot(w,b),dot(w,n));}
+public float3 cynmFromTangent(float3 w,float3 t,float3 b,float3 n){return t*w.x+b*w.y+n*w.z;}
+// Network outputs of a material of `mode` (1 parametric, 2 BRDF) -> BRDF value.
+public float3 cynmMaterialFromRaw(uint mode,float4 guide,float3 wi,float3 wo,float raw[CYNNL_MAX_HIDDEN]){return mode==1u?cynmEvalPbr(cynmDecodeParameters(raw),wi,wo):cynmDecodeBrdf(float3(raw[0],raw[1],raw[2]),guide,wi,wo);}
+
+// Everything one material needs in a host shader, 256 bytes: the C++ struct cynm::InlineMaterial
+// (VkNeuralMaterial::inlineMaterial()), the same in scalar and std430 layouts, so a host can keep
+// a table of them and read one through a device address (Cyveyl: Renderer::setPathHookData).
+public struct CynmInlineMaterial {
+  public CynnlInlineEvalDesc desc; // 128 bytes
+  public CynnlInlineAddresses net; // 88 bytes, VkNeuralMaterialDesc::deviceAddresses
+  public uint64_t reserved;        // keeps guide at byte 224 in both layouts
+  public float4 guide;             // diffuseWeight, specRoughness, coatWeight, coatRoughness
+  public uint mode;                // 1 parametric, 2 BRDF
+  public uint pad0;public uint pad1;public uint pad2;
+};
+
+// One interface for both paths: the same calls compile against this module (FP16 path) and against
+// cynm_coopvec, whose overloads take precedence (CoopVec path when the material's network runs it):
+//
+//   import cynm;
+//   #if defined(CYVEYL_COOPVEC)          // the host's CoopVec variant
+//   import cynm_coopvec;
+//   #endif
+//   CynmInlineMaterial m = ...;          // or CynnlInlineBuffers from bound buffers
+//   float3 f = cynmEvalMaterialInline(m.desc, m.net, m.guide, m.mode, uv, lod, wi, wo);
+//
+// net is CynnlInlineAddresses (device addresses) or CynnlInlineBuffers (bound buffers,
+// VkNeuralMaterial::inlineBindings() in InlineBinding order).
+public void cynmEvalInline<TNet:ICynnlInlineNetwork>(CynnlInlineEvalDesc desc,TNet net,float features[CYNNL_MAX_HIDDEN],out float raw[CYNNL_MAX_HIDDEN]){cynnlEvalInline(desc,0u,net,features,raw);}
+public float3 cynmEvalMaterialInline<TNet:ICynnlInlineNetwork>(CynnlInlineEvalDesc desc,TNet net,float4 guide,uint mode,float2 uv,float lod,float3 wi,float3 wo){
+  if(wi.z<=0||wo.z<=0)return float3(0);
+  float f[CYNNL_MAX_HIDDEN],raw[CYNNL_MAX_HIDDEN];cynmFeatures(mode,uv,lod,wi,wo,f);cynnlEvalInline(desc,0u,net,f,raw);return cynmMaterialFromRaw(mode,guide,wi,wo,raw);
+}
+// Parametric materials (mode 1): the decoded parameters at (uv, lod) seen from wo.
+public CynmPbrParameters cynmParametersInline<TNet:ICynnlInlineNetwork>(CynnlInlineEvalDesc desc,TNet net,float2 uv,float lod,float3 wo){
+  float f[CYNNL_MAX_HIDDEN],raw[CYNNL_MAX_HIDDEN];cynmFeatures(1u,uv,lod,float3(0,0,1),wo,f);cynnlEvalInline(desc,0u,net,f,raw);return cynmDecodeParameters(raw);
+}

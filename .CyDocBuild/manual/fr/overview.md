@@ -4,12 +4,12 @@ title: Présentation de CyNM
 description: Choisir une représentation de matériau et commencer une intégration CPU ou Vulkan.
 section: Manuel
 order: 0
-sourceRevision: 2
+sourceRevision: 3
 ---
 
 ## Choisir un parcours {#getting-started}
 
-CyNM 0.2.0 est une bibliothèque de matériaux C++20 fondée sur CyNNL 0.3 inchangé. Elle fournit l’évaluation de matériaux neuronaux, un baker C++ hors ligne et un runtime Slang/Vulkan 1.3 optionnel. Le moteur hôte possède son périphérique, sa boucle de lumières, sa scène et l’ordonnancement de ses chemins.
+CyNM 0.3.0 est une bibliothèque de matériaux C++20 fondée sur CyNNL 0.4 inchangé. Elle fournit l’évaluation de matériaux neuronaux, un baker C++ hors ligne et un runtime Slang/Vulkan 1.3 optionnel. Le moteur hôte possède son périphérique, son VkContext, sa boucle de lumières, sa scène et l’ordonnancement de ses chemins ; CyNM enregistre dans les command buffers de l’hôte et ne soumet jamais rien pendant une image.
 
 - [Compiler et créer un premier matériau](doc:quickstart#first-material) sans SDK GPU.
 - [Distiller une référence](doc:baking) et choisir un profil de réseau.

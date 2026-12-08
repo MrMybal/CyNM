@@ -5,16 +5,16 @@ description: Resolve missing dependencies, invalid assets and biased or unexpect
 section: Manual
 parent: overview
 order: 11
-revision: 2
+revision: 3
 ---
 
 ## CMake cannot find CyNNL {#dependency}
 
-Set CYNNL_DIR to a CyNNL 0.3 checkout (it must contain include/cynnl/vk/inline_eval.hpp), or configure with -DCYNM_FIND_CYNNL=ON and CMAKE_PREFIX_PATH set to an installed CyNNL 0.3. The default expects a sibling folder. Do not copy CyNNL sources into CyNM. For a CPU-only build explicitly set CYNM_ENABLE_VULKAN=OFF.
+Set CYNNL_DIR to a CyNNL 0.4 checkout (it must contain include/cynnl/vk/shader_source.hpp), or configure with -DCYNM_FIND_CYNNL=ON and CMAKE_PREFIX_PATH set to an installed CyNNL 0.4. The default expects a sibling folder. Do not copy CyNNL sources into CyNM. For a CPU-only build explicitly set CYNM_ENABLE_VULKAN=OFF.
 
 ## GPU backend unavailable {#gpu}
 
-Check Vulkan 1.3 support, enabled device features and the active backend. An explicit gpu baking request fails in a CPU-only build. Select cpu or rebuild Vulkan support. CYNM_VK_DEVICE is case sensitive. Slang discovery is a build-time issue; CYNNL_SLANGC_PATH selects the compiler.
+Check Vulkan 1.3 support, enabled device features and the active backend. An explicit gpu baking request fails in a CPU-only build. Select cpu or rebuild Vulkan support. CYNM_VK_DEVICE is case sensitive. Slang discovery is a build-time issue; CYNNL_SLANGC_PATH selects the compiler. A build without embedded SPIR-V fails at material creation with a message naming the missing .spv file: give it through ExternalVkContext::shaderSource. Evaluating before recordUpload was recorded is refused. inlineAddresses() fails unless the material was created with VkNeuralMaterialDesc::deviceAddresses.
 
 ## Invalid or corrupt material {#asset}
 

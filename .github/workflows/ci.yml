@@ -13,7 +13,7 @@ permissions:
   contents: read
 # Pull requests from forks get no secrets: the jobs that clone the private CyNNL skip them.
 env:
-  CYNNL_REF: 48208809c274b5b555663325e891bd58ecf72580 # CyNNL 0.3.0
+  CYNNL_REF: 4b3812b8ad0faa3276dbea9f70422735d066866f # CyNNL 0.4.0
 
 jobs:
   documentation:

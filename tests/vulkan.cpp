@@ -4,11 +4,17 @@
 #include "cynm/bake/gpu.hpp"
 #include "cynm/vk/material.hpp"
 #include "analytic_spv.hpp"
+#include "inline_coopvec_addr_spv.hpp"
 #include "inline_coopvec_spv.hpp"
+#include "inline_fp16_addr_spv.hpp"
 #include "inline_fp16_spv.hpp"
 #include <cmath>
+#include <cstdlib>
+#include <cynnl/core/executor.hpp>
+#include <cynnl/core/host_allocator.hpp>
 #include <iostream>
 #include <stdexcept>
+#include <string_view>
 namespace {
 void require(bool b, const char *s) {
     if (!b)
@@ -50,8 +56,9 @@ void multiScaleCheck(cynm::tools::VulkanHost &host, const cynm::MaterialAsset &a
         }
     auto in = buffer(host.context(), inputs.size() * 4), out = buffer(host.context(), outputs.size() * 4);
     require(in.uploadHost(inputs.data(), inputs.size() * 4));
-    auto material = cynm::VkNeuralMaterial::create(host.context(), asset, host.queue(), host.pool(), count,
-                                                   cynnl::ExecutionBackend::GpuFp16);
+    auto material = cynm::VkNeuralMaterial::createAndUpload(
+        host.context(), asset, host.queue(), host.pool(),
+        {.maxSamples = count, .backend = cynnl::ExecutionBackend::GpuFp16});
     require(material.ok(), "multiscale material");
     cynm::Status recorded;
     require(cynnl::vk::submitOneShot(host.context(), host.queue(), host.pool(), [&](VkCommandBuffer cmd) {
@@ -172,43 +179,127 @@ void analyticParity(cynm::tools::VulkanHost &host) {
     std::cout << "analytic C++/Slang parity maxRel=" << worst << " (" << worstName << ")" << std::endl;
     require(worst < 2e-3f, "analytic C++/Slang parity");
 }
-void inlineTest(cynm::tools::VulkanHost &host, const cynm::VkNeuralMaterial &material, cynnl::vk::BufferSlice in,
-                cynnl::vk::BufferSlice out, uint32_t count, bool coop) {
-    auto &ctx = host.context();
-    const auto path = coop ? cynnl::vk::InlinePath::CoopVec : cynnl::vk::InlinePath::Fp16;
-    require(!coop || material.network().config().mlp.hiddenWidth == 32, "inline CoopVec test kernel is built for width 32");
-    std::vector<cynnl::vk::BufferSlice> buffers{material.inlineDesc()};
-    for (auto &b : material.inlineBindings().forPath(path)) {
-        require(b.valid(), "zero-copy view valid");
-        buffers.push_back(b);
+// Host-visible staging range the test owns, as an engine owns its upload ring.
+struct Staging {
+    cynnl::vk::GpuBuffer buffer;
+    void *mapped = nullptr;
+    Staging(const cynnl::vk::VkContext &ctx, uint64_t bytes) {
+        auto b = cynnl::vk::GpuBuffer::create(ctx, bytes,
+                                              VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                                              VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
+                                                  VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+        require(b.ok(), "staging allocation");
+        buffer = std::move(b.value());
+        require(ctx.table().vkMapMemory(ctx.device(), buffer.memory(), buffer.memoryOffset(), bytes, 0, &mapped) ==
+                    VK_SUCCESS,
+                "staging map");
     }
-    buffers.push_back(in);
-    buffers.push_back(out);
-    cynm::tools::Compute kernel(ctx, coop ? cynm::shaders::getInlineCoopvecSpv() : cynm::shaders::getInlineFp16Spv(),
-                                "mainInline", uint32_t(buffers.size()), 16);
+    cynnl::vk::StagingRange range() const { return {buffer.slice(), mapped}; }
+};
+// The material as a host shader sees it (tests/inline.slang): bound buffers or a CynmInlineMaterial
+// record at a device address, FP16 or CoopVec variant. Checks the raw network outputs against the CPU
+// network and the BRDF value against the CPU material.
+void inlineTest(cynm::tools::VulkanHost &host, const cynm::VkNeuralMaterial &material,
+                const std::vector<cynm::SurfaceSample> &surfaces, const std::vector<float> &rawReference,
+                const std::vector<cynm::Vec3> &brdfReference, bool coop, bool addresses) {
+    auto &ctx = host.context();
+    const uint32_t count = uint32_t(surfaces.size()), od = cynm::outputDimension(material.mode());
+    std::vector<float> samples(size_t(count) * 9 + 4);
+    for (uint32_t i = 0; i < count; i++) {
+        const auto &s = surfaces[i];
+        const float v[9] = {s.uv.x, s.uv.y, s.lod, s.wi.x, s.wi.y, s.wi.z, s.wo.x, s.wo.y, s.wo.z};
+        std::copy_n(v, 9, samples.begin() + size_t(i) * 9);
+    }
+    const auto guide = material.inlineGuide();
+    std::copy(guide.begin(), guide.end(), samples.begin() + size_t(count) * 9);
+    auto in = buffer(ctx, samples.size() * 4), out = buffer(ctx, size_t(count) * (od + 3) * 4),
+         dummy = buffer(ctx, 256);
+    require(in.uploadHost(samples.data(), samples.size() * 4));
+    std::vector<float> sentinel(size_t(count) * (od + 3), -123.f);
+    require(out.uploadHost(sentinel.data(), sentinel.size() * 4));
+    // Bindings 1..8 are the CynnlInlineBuffers fields; a network without CoopVec buffers binds a
+    // placeholder there (the FP16 path never reads it).
+    using B = cynnl::vk::InlineBinding;
+    const auto bindings = material.inlineBindings();
+    std::vector<cynnl::vk::BufferSlice> buffers{material.inlineDesc()};
+    for (B b : {B::EncodingSlices, B::GridLevels, B::EncodingParamsFp16, B::MlpLayers, B::MlpFp16, B::CoopLayers,
+                B::CoopWeights, B::CoopBiases})
+        buffers.push_back(bindings[b].valid() ? bindings[b] : dummy.slice());
+    buffers.push_back(in.slice());
+    buffers.push_back(out.slice());
+    cynnl::vk::GpuBuffer record;
+    struct Push {
+        uint32_t count, mode;
+        uint64_t material;
+    } push{count, uint32_t(material.mode()), 0};
+    if (addresses) {
+        auto im = material.inlineMaterial();
+        require(im.ok(), "inline material record");
+        auto r = cynnl::vk::GpuBuffer::create(ctx, sizeof(cynm::InlineMaterial),
+                                              VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
+                                                  VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
+                                              VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
+                                                  VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+        require(r.ok(), "record buffer");
+        record = std::move(r.value());
+        require(record.uploadHost(&im.value(), sizeof(cynm::InlineMaterial)));
+        push.material = record.deviceAddress();
+        require(push.material != 0, "record address");
+    }
+    std::span<const uint32_t> spirv = coop ? (addresses ? cynm::shaders::getInlineCoopvecAddrSpv()
+                                                        : cynm::shaders::getInlineCoopvecSpv())
+                                           : (addresses ? cynm::shaders::getInlineFp16AddrSpv()
+                                                        : cynm::shaders::getInlineFp16Spv());
+    cynm::tools::Compute kernel(ctx, spirv, "mainInline", uint32_t(buffers.size()), sizeof(Push));
     kernel.bind(buffers);
-    const uint32_t push[4] = {count, 0, 0, 0};
     require(cynnl::vk::submitOneShot(ctx, host.queue(), host.pool(), [&](VkCommandBuffer cmd) {
         ctx.barrierAllComputeTransfer(cmd);
-        kernel.record(cmd, push, sizeof(push), (count + 63) / 64);
+        kernel.record(cmd, &push, sizeof(push), (count + 63) / 64);
         ctx.barrierToHost(cmd);
     }));
-}
-} // namespace
-int main() {
-    try {
-        std::cout.setf(std::ios::unitbuf);
-        cynm::tools::VulkanHost host;
-        auto status = host.initialize();
-        if (!status) {
-            std::cerr << "SKIP: " << status.message << '\n';
-            return 77;
+    std::vector<float> result(sentinel.size());
+    require(out.downloadHost(result.data(), result.size() * 4));
+    float rawError = 0, brdfError = 0;
+    for (uint32_t i = 0; i < count; i++) {
+        for (uint32_t j = 0; j < od; j++)
+            rawError = std::max(rawError, std::abs(result[size_t(i) * (od + 3) + j] - rawReference[size_t(i) * od + j]));
+        const float *f = result.data() + size_t(i) * (od + 3) + od;
+        const cynm::Vec3 r = brdfReference[i];
+        for (auto [gpu, cpu] : {std::pair{f[0], r.x}, std::pair{f[1], r.y}, std::pair{f[2], r.z}}) {
+            const float e = std::abs(gpu - cpu) / (.01f + std::abs(cpu));
+            brdfError = std::isfinite(e) ? std::max(brdfError, e) : 1e30f;
         }
+    }
+    std::cout << "inline mode=" << uint32_t(material.mode())
+              << " backend=" << cynnl::executionBackendName(material.network().activeInferBackend())
+              << " shader=" << (coop ? "coopvec" : "common") << (addresses ? "+addresses" : "+buffers")
+              << " rawMaxAbs=" << rawError << " brdfMaxRel=" << brdfError << '\n';
+    require(rawError < .003f, "inline network parity");
+    require(brdfError < .02f, "inline material parity");
+}
+void run(cynm::tools::VulkanHost &host) {
         auto &ctx = host.context();
         auto &caps = ctx.capabilities();
-        std::cout << "GPU=" << caps.deviceName << " FP16=" << caps.supportsFp16
+        // Device addresses for the inline record, as Cyveyl's path hooks read materials.
+        const bool addresses = caps.supportsBufferDeviceAddress && caps.supportsInt64;
+        // Known issue (CyNNL 0.4.0 + Mesa llvmpipe): the inline FP16 MLP read through device addresses
+        // faults on llvmpipe with CyNM's networks (a layer offset read as garbage, a load ~2 GB past
+        // the FP16 weights), while it matches the CPU on NVIDIA. CyNNL's own address test passes there
+        // with another network shape. The shader through addresses is skipped on a software device
+        // unless CYNM_VK_INLINE_ADDRESSES_ON_CPU=1 (to reproduce it).
+        const char *forceCpu = std::getenv("CYNM_VK_INLINE_ADDRESSES_ON_CPU");
+        const bool inlineAddresses =
+            addresses && (!host.cpuDevice() || (forceCpu != nullptr && std::string_view(forceCpu) == "1"));
+        std::cout << "GPU=" << caps.deviceName << " Vulkan=" << VK_API_VERSION_MAJOR(host.apiVersion()) << '.'
+                  << VK_API_VERSION_MINOR(host.apiVersion()) << " FP16=" << caps.supportsFp16
                   << " DP4a=" << caps.supportsDp4a << " CoopMat=" << caps.canUseCoopMat16x16x16
-                  << " CoopVec=" << caps.supportsCoopVec << '\n';
+                  << " CoopVec=" << caps.supportsCoopVec << " addresses=" << addresses
+                  << " commonPathForced=" << host.commonPath() << " spirvFiles=" << host.spirvFromFiles() << '\n';
+        if (addresses && !inlineAddresses)
+            std::cout << "inline shader through device addresses skipped on a software device "
+                         "(known llvmpipe fault; CYNM_VK_INLINE_ADDRESSES_ON_CPU=1 runs it)\n";
+        if (host.commonPath())
+            require(!caps.supportsCoopVec && !caps.supportsCoopMat, "common path forced");
         analyticParity(host);
         std::vector<cynnl::ExecutionBackend> backends{cynnl::ExecutionBackend::GpuFp16};
         if (caps.supportsDp4a)
@@ -230,6 +321,7 @@ int main() {
             std::vector<float> input(count * id), reference(count * od), actual(count * od),
                 rawReference(count * od);
             std::vector<cynm::SurfaceSample> surfaces;
+            std::vector<cynm::Vec3> brdfReference;
             for (uint32_t i = 0; i < count; i++) {
                 cynm::SurfaceSample s{{rng.nextUniform01(), rng.nextUniform01()},
                                       3 * rng.nextUniform01(),
@@ -240,9 +332,12 @@ int main() {
                 std::copy_n(f.begin(), id, input.begin() + i * id);
                 cynm::CpuNeuralMaterial cpu(a);
                 if (mode == cynm::MaterialMode::NeuralParametric) {
-                    auto p = cynm::packParameters(cpu.evalParametric(s.uv, s.lod, s.wo));
+                    auto param = cpu.evalParametric(s.uv, s.lod, s.wo);
+                    auto p = cynm::packParameters(param);
                     std::copy(p.begin(), p.end(), reference.begin() + i * od);
+                    brdfReference.push_back(cynm::evalPbr(param, s.wi, s.wo));
                 } else {
+                    brdfReference.push_back(cpu.evalBrdf(s));
                     auto c = cpu.evalBrdf(s);
                     reference[i * 3] = c.x;
                     reference[i * 3 + 1] = c.y;
@@ -258,24 +353,34 @@ int main() {
             uint32_t indirectCount = count - 13;
             require(ind.uploadHost(&indirectCount, 4, 4));
             for (auto backend : backends) {
-                auto m =
-                    cynm::VkNeuralMaterial::create(ctx, a, host.queue(), host.pool(), count, backend, 64);
+                // create() records and submits nothing; the weights go up in the same command buffer
+                // as the first evaluation, from a staging range the host owns.
+                auto m = cynm::VkNeuralMaterial::create(
+                    ctx, a, {.maxSamples = count, .backend = backend, .maxDispatchSamples = 64,
+                             .deviceAddresses = addresses});
                 require(m.ok(), "Vulkan material creation");
                 require(m.value().network().activeInferBackend() == backend,
                         "requested backend must be active");
-                cynm::Status record;
+                Staging staging(ctx, m.value().uploadStagingBytes());
+                cynm::Status record, early;
                 require(cynnl::vk::submitOneShot(ctx, host.queue(), host.pool(), [&](VkCommandBuffer cmd) {
+                    early = m.value().recordEvalBrdf(cmd, in.slice(), out.slice(), count);
+                    record = m.value().recordUpload(cmd, a, staging.range());
+                    if (!record)
+                        return;
                     record = mode == cynm::MaterialMode::NeuralBrdf
                                  ? m.value().recordEvalBrdf(cmd, in.slice(), out.slice(), count)
                                  : m.value().recordEvalParametric(cmd, in.slice(), out.slice(), count);
                     ctx.barrierToHost(cmd);
                 }));
+                require(!early, "evaluation before recordUpload is refused");
                 require(record);
                 require(out.downloadHost(actual.data(), actual.size() * 4));
+                std::cout << "material device memory=" << m.value().allocatedDeviceMemoryBytes() << " bytes\n";
                 float err = 0;
                 for (size_t i = 0; i < actual.size(); i++)
                     err = std::max(err, std::abs(reference[i] - actual[i]) / (.01f + std::abs(reference[i])));
-                std::cout << "parity mode=" << uint32_t(mode) << " backend=" << unsigned(backend)
+                std::cout << "parity mode=" << uint32_t(mode) << " backend=" << cynnl::executionBackendName(backend)
                           << " maxRel=" << err << '\n';
                 require(err < (backend == cynnl::ExecutionBackend::GpuDp4a ? .01f : .003f),
                         "CPU GPU decoded parity");
@@ -327,19 +432,18 @@ int main() {
                     for (size_t i = 0; i < sentinel.size(); i++)
                         require(std::abs(sentinel[i] - actual[i]) < 1e-5f, "300 records in one command buffer");
                 }
+                // One host shader, its common and CoopVec variants (the latter falls back to FP16 on a
+                // network without CoopVec), through bound buffers and through device addresses.
                 if (backend == cynnl::ExecutionBackend::GpuFp16 ||
-                    backend == cynnl::ExecutionBackend::GpuCoopVec) {
-                    inlineTest(host, m.value(), in.slice(), out.slice(), count,
-                               backend == cynnl::ExecutionBackend::GpuCoopVec);
-                    require(out.downloadHost(actual.data(), actual.size() * 4));
-                    float e = 0;
-                    for (size_t i = 0; i < actual.size(); i++)
-                        e = std::max(e, std::abs(actual[i] - rawReference[i]));
-                    require(e < .003f, "zero-copy inline parity");
-                }
+                    backend == cynnl::ExecutionBackend::GpuCoopVec)
+                    for (bool coop : {false, true})
+                        for (bool viaAddresses : {false, true})
+                            if ((!coop || caps.supportsCoopVec) && (!viaAddresses || inlineAddresses))
+                                inlineTest(host, m.value(), surfaces, rawReference, brdfReference, coop,
+                                           viaAddresses);
             }
         }
-        cynm::GpuTraining training(ctx, host.queue(), host.pool());
+        cynm::GpuTraining training(ctx, host.queue());
         for (unsigned kind = 0; kind < 4; kind++)
             for (auto mode : {cynm::MaterialMode::NeuralBrdf, cynm::MaterialMode::NeuralParametric}) {
                 cynm::BakeOptions o;
@@ -363,6 +467,29 @@ int main() {
                 if (kind == 0)
                     multiScaleCheck(host, result.value());
             }
+}
+} // namespace
+int main() {
+    try {
+        std::cout.setf(std::ios::unitbuf);
+        {
+            cynm::tools::VulkanHost host;
+            auto status = host.initialize();
+            if (!status) {
+                std::cerr << "SKIP: " << status.message << '\n';
+                return 77;
+            }
+            run(host);
+            // Cyngine counts what is left when it quits: every Vulkan host allocation went through the
+            // context's allocation callbacks and was freed with the objects.
+            const int64_t live = host.releaseContext();
+            std::cout << "Vulkan host allocations left after the context=" << live << '\n';
+            require(live == 0, "no Vulkan host allocation left at exit");
+        }
+        cynnl::shutdownThreadPool();
+        const auto memory = cynnl::hostMemoryStats();
+        std::cout << "CyNNL host memory left=" << memory.allocatedBytes << " peak=" << memory.peakBytes << '\n';
+        require(memory.allocatedBytes == 0 && memory.allocationCount == 0, "no CyNNL host memory left at exit");
         std::cout << "Vulkan tests passed\n";
         return 0;
     } catch (const std::exception &e) {

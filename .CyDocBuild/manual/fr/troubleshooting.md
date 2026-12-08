@@ -5,16 +5,16 @@ description: Résoudre les dépendances manquantes, assets invalides et ombrages
 section: Manuel
 parent: overview
 order: 11
-sourceRevision: 2
+sourceRevision: 3
 ---
 
 ## CMake ne trouve pas CyNNL {#dependency}
 
-Définissez CYNNL_DIR vers un checkout CyNNL 0.3 (il doit contenir include/cynnl/vk/inline_eval.hpp), ou configurez avec -DCYNM_FIND_CYNNL=ON et un CMAKE_PREFIX_PATH vers un CyNNL 0.3 installé. La valeur par défaut attend un dossier voisin. Ne copiez pas les sources CyNNL dans CyNM. Pour le CPU seul, définissez explicitement CYNM_ENABLE_VULKAN=OFF.
+Définissez CYNNL_DIR vers un checkout CyNNL 0.4 (il doit contenir include/cynnl/vk/shader_source.hpp), ou configurez avec -DCYNM_FIND_CYNNL=ON et un CMAKE_PREFIX_PATH vers un CyNNL 0.4 installé. La valeur par défaut attend un dossier voisin. Ne copiez pas les sources CyNNL dans CyNM. Pour le CPU seul, définissez explicitement CYNM_ENABLE_VULKAN=OFF.
 
 ## Backend GPU indisponible {#gpu}
 
-Contrôlez Vulkan 1.3, les fonctionnalités activées et le backend actif. Une demande de baking gpu explicite échoue dans une compilation CPU seule. Choisissez cpu ou recompilez avec Vulkan. CYNM_VK_DEVICE est sensible à la casse. La recherche de Slang intervient à la compilation ; CYNNL_SLANGC_PATH choisit le compilateur.
+Contrôlez Vulkan 1.3, les fonctionnalités activées et le backend actif. Une demande de baking gpu explicite échoue dans une compilation CPU seule. Choisissez cpu ou recompilez avec Vulkan. CYNM_VK_DEVICE est sensible à la casse. La recherche de Slang intervient à la compilation ; CYNNL_SLANGC_PATH choisit le compilateur. Une compilation sans SPIR-V intégré échoue à la création du matériau avec un message qui nomme le fichier .spv manquant : fournissez-le par ExternalVkContext::shaderSource. Une évaluation enregistrée avant recordUpload est refusée. inlineAddresses() échoue si le matériau n’a pas été créé avec VkNeuralMaterialDesc::deviceAddresses.
 
 ## Matériau invalide ou corrompu {#asset}
 

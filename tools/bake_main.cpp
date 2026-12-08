@@ -96,7 +96,7 @@ int main(int argc, char **argv) {
         if (o.backend != cynm::BakeBackend::Cpu) {
             auto st = host.initialize();
             if (st) {
-                training = std::make_unique<cynm::GpuTraining>(host.context(), host.queue(), host.pool());
+                training = std::make_unique<cynm::GpuTraining>(host.context(), host.queue());
                 accelerator = training.get();
                 std::cerr << "GPU: " << host.context().capabilities().deviceName << '\n';
             } else if (o.backend == cynm::BakeBackend::Gpu)

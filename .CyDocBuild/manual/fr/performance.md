@@ -5,7 +5,7 @@ description: Interpréter les temps de matériaux et générer des sphères rast
 section: Manuel
 parent: overview
 order: 10
-sourceRevision: 2
+sourceRevision: 3
 ---
 
 ## Mesurer l’évaluation des matériaux {#timings}
@@ -32,7 +32,7 @@ Médianes CoopVec en millisecondes, buffers en mémoire vidéo :
 | BRDF / Small | 1.385 | 2.189 |
 | BRDF / Medium | 3.096 | 5.633 |
 
-Avec CyNNL 0.3, chaque ligne est plus rapide qu’avec la 0.2 ou dans le bruit de mesure ; FP16 et DP4a gagnent le plus en Medium (2,5× à 3,7×). Un noyau fusionné construit sur les évaluateurs inline par thread de CyNNL s’est révélé 1,1× à 9× plus lent que ce chemin : VkNeuralMaterial n’en utilise donc pas.
+Ces lignes ont été mesurées avec CyNNL 0.3 et ne l’ont pas encore été avec CyNNL 0.4. Avec CyNNL 0.3, chaque ligne est plus rapide qu’avec la 0.2 ou dans le bruit de mesure ; FP16 et DP4a gagnent le plus en Medium (2,5× à 3,7×). Un noyau fusionné construit sur les évaluateurs inline par thread de CyNNL s’est révélé 1,1× à 9× plus lent que ce chemin : VkNeuralMaterial n’en utilise donc pas.
 
 Le GGX simple mesure environ 0,146 / 0,256 ms et le graphe procédural compact environ 0,146 / 0,256 ms. Ces références ne démontrent pas de gain de vitesse neuronal. Les débits des profils utilisent des réseaux non entraînés et n’établissent pas un compromis qualité/performance après entraînement. Les autres matériels doivent être mesurés séparément. Le dépôt contient toutes les lignes FP16/DP4a/CoopMat/CoopVec dans benchmarks/rtx3090.csv.
 

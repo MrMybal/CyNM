@@ -17,7 +17,7 @@ tests/              CPU physics, container, convergence; Vulkan parity
 (`cynm::bake`) links core, optionally Vulkan. `cynm_vk` (`cynm::vk`)
 links core and `cynnl::vk`. CyNNL is consumed unchanged with
 `add_subdirectory(CYNNL_DIR)`; its tests and benchmarks are disabled here.
-Medium keeps 3×64 so existing assets stay valid; CyNNL 0.3 also accepts a width of 48.
+Medium keeps 3×64 so existing assets stay valid; CyNNL also accepts a width of 48.
 
 ## Public C++20 API
 
@@ -26,12 +26,13 @@ Medium keeps 3×64 so existing assets stay valid; CyNNL 0.3 also accepts a width
 evaluates parametric outputs once per visible sample, and evaluates BRDFs
 per light or bounce. `distill(ReferenceMaterial, BakeOptions, TrainingBackend*)`
 returns an asset and a measured held-out report. A caller-owned Vulkan
-context/queue/pool enables the GPU backend. The CLI owns its own device;
+context and queue enable the GPU backend. The CLI owns its own device;
 the libraries never own the application's device.
 
 `VkNeuralMaterial` records CyNNL batch inference and one decode pass on
-packed feature buffers, and exposes the live CyNNL BufferSlices for inline
-Slang evaluation. All samples
+packed feature buffers, and exposes the live CyNNL BufferSlices or device
+addresses for inline Slang evaluation. Since 0.3 it is created without any
+GPU work; the weights go up with `recordUpload` in the host's command buffer. All samples
 in a dispatch belong to one material. Hosts sort visibility/wavefront queues
 and retain ownership of scheduling, light loops, MIS, and synchronization.
 

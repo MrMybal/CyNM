@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 #include "cynm/vk/material.hpp"
-#include "material_count_spv.hpp"
-#include "material_decode_spv.hpp"
+#include "cynm/vk/shader_source.hpp"
 #include <cynnl/vk/compute_kernel.hpp>
+#include <cstring>
 #include <numeric>
 namespace cynm {
 namespace {
@@ -26,6 +26,7 @@ struct VkNeuralMaterial::Impl {
     uint32_t maxSamples = 0;
     uint32_t batchLimit = 0;
     uint64_t alignment = 1;
+    bool uploaded = false;
     cynnl::vk::DescriptorArena *arenaPtr() { return arena.valid() ? &arena : nullptr; }
 };
 VkNeuralMaterial::VkNeuralMaterial() = default;
@@ -33,9 +34,9 @@ VkNeuralMaterial::~VkNeuralMaterial() = default;
 VkNeuralMaterial::VkNeuralMaterial(VkNeuralMaterial &&) noexcept = default;
 VkNeuralMaterial &VkNeuralMaterial::operator=(VkNeuralMaterial &&) noexcept = default;
 Result<VkNeuralMaterial> VkNeuralMaterial::create(const cynnl::vk::VkContext &ctx, const MaterialAsset &a,
-                                                  VkQueue queue, VkCommandPool cmdPool, uint32_t maxSamples,
-                                                  cynnl::ExecutionBackend backend, uint32_t maxDispatchSamples,
-                                                  uint32_t maxFramesInFlight) {
+                                                  const VkNeuralMaterialDesc &md) {
+    const uint32_t maxSamples = md.maxSamples, maxDispatchSamples = md.maxDispatchSamples,
+                   maxFramesInFlight = md.maxFramesInFlight;
     auto st = validateAsset(a);
     if (!st)
         return st;
@@ -66,15 +67,14 @@ Result<VkNeuralMaterial> VkNeuralMaterial::create(const cynnl::vk::VkContext &ct
     info.maxTrainBatchSize = 1;
     info.enableTraining = false;
     info.enableFusedInference = true;
-    info.inferBackend = backend;
+    info.inferBackend = md.backend;
     info.maxFramesInFlight = maxFramesInFlight;
+    info.deviceAddressBuffers = md.deviceAddresses;
     auto net = cynnl::vk::VkNetwork::create(ctx, info);
     if (!net)
         return net.status();
     p.net = std::move(net.value());
-    st = p.net.uploadFromCpu(queue, cmdPool, a.network);
-    if (!st)
-        return st;
+    // The descriptor is a host write into host-visible memory; nothing is recorded or submitted.
     auto desc = cynnl::vk::InlineEvalDescBuffer::create(ctx, p.net, true);
     if (!desc)
         return desc.status();
@@ -82,16 +82,19 @@ Result<VkNeuralMaterial> VkNeuralMaterial::create(const cynnl::vk::VkContext &ct
     // CyNNL's batch kernels (recordInfer) then one decode pass: on an RTX 3090 this beats a fused kernel
     // built on the per-thread inline evaluators by 1.1x to 9x on FP16, DP4a and CoopVec, every profile.
     p.batchLimit = info.maxInferBatchSize;
-    auto makeKernel = [&](std::span<const uint32_t> spirv, const char *entry,
+    auto makeKernel = [&](const char *program, const char *entry,
                           uint32_t buffers) -> Result<cynnl::vk::ComputeKernel> {
+        auto spirv = resolveSpirv(ctx, program);
+        if (!spirv)
+            return spirv.status();
         cynnl::vk::ComputeKernelDesc kd;
-        kd.spirv = spirv;
+        kd.spirv = spirv.value();
         kd.entryPoint = entry;
         kd.storageBufferCount = buffers;
         kd.pushConstantBytes = sizeof(Push);
         return cynnl::vk::ComputeKernel::create(ctx, kd);
     };
-    auto kernel = makeKernel(cynm::shaders::getMaterialDecodeSpv(), "mainDecodeRaw", 4);
+    auto kernel = makeKernel("cynm_material_decode", "mainDecodeRaw", 4);
     if (!kernel)
         return kernel.status();
     p.kernel = std::move(kernel.value());
@@ -105,7 +108,7 @@ Result<VkNeuralMaterial> VkNeuralMaterial::create(const cynnl::vk::VkContext &ct
         return dummy.status();
     p.dummy = std::move(dummy.value());
     {
-        auto count = makeKernel(cynm::shaders::getMaterialCountSpv(), "mainChunkCount", 4);
+        auto count = makeKernel("cynm_material_count", "mainChunkCount", 4);
         if (!count)
             return count.status();
         p.countKernel = std::move(count.value());
@@ -128,6 +131,53 @@ Result<VkNeuralMaterial> VkNeuralMaterial::create(const cynnl::vk::VkContext &ct
             return arena.status();
         p.arena = std::move(arena.value());
     }
+    return m;
+}
+uint64_t VkNeuralMaterial::uploadStagingBytes() const noexcept {
+    return impl_ ? impl_->net.uploadStagingBytes() : 0;
+}
+Status VkNeuralMaterial::recordUpload(VkCommandBuffer cmd, const MaterialAsset &a,
+                                      const cynnl::vk::StagingRange &staging) {
+    if (!impl_)
+        return Status::error(StatusCode::InvalidArgument, "Material was not created");
+    auto st = validateAsset(a);
+    if (!st)
+        return st;
+    if (a.mode != impl_->mode)
+        return Status::error(StatusCode::InvalidArgument, "Asset mode differs from the created material");
+    st = impl_->net.recordUploadFromCpu(cmd, a.network, staging);
+    if (!st)
+        return st;
+    impl_->guide = sanitize(a.guide);
+    impl_->uploaded = true;
+    return Status::success();
+}
+Result<VkNeuralMaterial> VkNeuralMaterial::createAndUpload(const cynnl::vk::VkContext &ctx, const MaterialAsset &a,
+                                                           VkQueue queue, VkCommandPool cmdPool,
+                                                           const VkNeuralMaterialDesc &desc) {
+    auto m = create(ctx, a, desc);
+    if (!m)
+        return m;
+    const uint64_t bytes = m.value().uploadStagingBytes();
+    auto staging = cynnl::vk::GpuBuffer::create(ctx, bytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+                                                VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
+                                                    VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+    if (!staging)
+        return staging.status();
+    auto &buffer = staging.value();
+    void *mapped = nullptr;
+    if (auto r = ctx.table().vkMapMemory(ctx.device(), buffer.memory(), buffer.memoryOffset(), bytes, 0, &mapped);
+        r != VK_SUCCESS)
+        return Status::deviceError(r, "Cannot map the upload staging buffer");
+    Status recorded;
+    auto st = cynnl::vk::submitOneShot(ctx, queue, cmdPool, [&](VkCommandBuffer cmd) {
+        recorded = m.value().recordUpload(cmd, a, {buffer.slice(0, bytes), mapped});
+    });
+    ctx.table().vkUnmapMemory(ctx.device(), buffer.memory());
+    if (!recorded)
+        return recorded;
+    if (!st)
+        return st;
     return m;
 }
 Status VkNeuralMaterial::recordEvalParametric(VkCommandBuffer cmd, cynnl::vk::BufferSlice in,
@@ -153,6 +203,8 @@ Status VkNeuralMaterial::recordEvalBrdfIndirect(VkCommandBuffer cmd, cynnl::vk::
 Status VkNeuralMaterial::record(VkCommandBuffer cmd, cynnl::vk::BufferSlice in, cynnl::vk::BufferSlice out,
                                 uint32_t n, cynnl::vk::BufferSlice indirect) {
     auto &p = *impl_;
+    if (!p.uploaded)
+        return Status::error(StatusCode::InvalidArgument, "Record the weights (recordUpload) before evaluating");
     if (n == 0)
         return Status::success();
     const uint64_t inputStride = inputDimension(p.mode) * 4, outputStride = outputDimension(p.mode) * 4;
@@ -229,6 +281,36 @@ cynnl::vk::BufferSlice VkNeuralMaterial::inlineDesc() const {
 }
 cynnl::vk::InlineInferBindings VkNeuralMaterial::inlineBindings() const {
     return cynnl::vk::inlineInferBindings(impl_->net, true);
+}
+Result<cynnl::vk::InlineInferAddresses> VkNeuralMaterial::inlineAddresses() const {
+    if (!impl_)
+        return Status::error(StatusCode::InvalidArgument, "Material was not created");
+    return cynnl::vk::inlineInferAddresses(impl_->net, true);
+}
+Result<InlineMaterial> VkNeuralMaterial::inlineMaterial() const {
+    auto net = inlineAddresses();
+    if (!net)
+        return net.status();
+    InlineMaterial m;
+    m.desc = impl_->desc.desc();
+    m.net = net.value();
+    m.guide = inlineGuide();
+    m.mode = uint32_t(impl_->mode);
+    return m;
+}
+MaterialMode VkNeuralMaterial::mode() const {
+    return impl_->mode;
+}
+std::array<float, 4> VkNeuralMaterial::inlineGuide() const {
+    const auto &g = impl_->guide;
+    return {g.diffuseWeight, g.specRoughness, g.coatWeight, g.coatRoughness};
+}
+uint64_t VkNeuralMaterial::allocatedDeviceMemoryBytes() const noexcept {
+    if (!impl_)
+        return 0;
+    const auto &p = *impl_;
+    return p.net.allocatedDeviceMemoryBytes() + p.raw.size() + p.chunkCounts.size() + p.dummy.size() +
+           sizeof(cynnl::vk::InlineEvalDesc);
 }
 const cynnl::vk::VkNetwork &VkNeuralMaterial::network() const {
     return impl_->net;

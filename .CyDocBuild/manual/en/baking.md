@@ -5,7 +5,7 @@ description: Choose mode, profile, backend and quality settings for a .cynm asse
 section: Manual
 parent: overview
 order: 2
-revision: 2
+revision: 3
 ---
 
 ## Select a recipe {#options}
@@ -41,4 +41,4 @@ if (result) {
 }
 ```
 
-For GPU training include cynm/bake/gpu.hpp, construct GpuTraining(ctx, queue, pool), set backend to Gpu and pass its address as the third distill argument. The context, queue and pool remain application-owned and must outlive the trainer. Current CLI references are built in; no general external material-graph importer is provided.
+For GPU training include cynm/bake/gpu.hpp, construct GpuTraining(ctx, queue), set backend to Gpu and pass its address as the third distill argument. The context and queue remain application-owned and must outlive the trainer. Baking is an offline path: the trainer submits to that queue itself and waits for its own work, and moves weights with CyNNL's record forms (recordUploadFromCpu, recordDownloadToCpu, recordTrainStateReadback) from a staging buffer it owns. Current CLI references are built in; no general external material-graph importer is provided.

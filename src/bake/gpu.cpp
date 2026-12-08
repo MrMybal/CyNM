@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "cynm/bake/gpu.hpp"
+#include <cstddef>
 #include <string>
 namespace cynm {
 GpuTraining::~GpuTraining() {
@@ -23,9 +24,6 @@ Status GpuTraining::begin(const cynnl::CpuNetwork &cpu, uint32_t batch) {
     if (!n)
         return n.status();
     network_ = std::move(n.value());
-    auto st = network_.uploadFromCpu(queue_, pool_, cpu);
-    if (!st)
-        return st;
     // Two sets in flight at most: one recorded by the GPU while the CPU fills the other.
     cynnl::vk::SubmitContextDesc sd;
     sd.ringSize = 2;
@@ -33,6 +31,26 @@ Status GpuTraining::begin(const cynnl::CpuNetwork &cpu, uint32_t batch) {
     if (!submit)
         return submit.status();
     submit_ = std::move(submit.value());
+    // One staging buffer: the upload, then the download followed by the train state.
+    trainStateOffset_ = (network_.downloadStagingBytes() + 255) / 256 * 256;
+    const uint64_t stagingBytes = std::max(network_.uploadStagingBytes(),
+                                           trainStateOffset_ + cynnl::vk::VkNetwork::kTrainStateBytes);
+    auto staging = cynnl::vk::GpuBuffer::create(
+        ctx_, stagingBytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+        VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+    if (!staging)
+        return staging.status();
+    staging_ = std::move(staging.value());
+    stagingMapped_ = nullptr;
+    if (auto r = ctx_.table().vkMapMemory(ctx_.device(), staging_.memory(), staging_.memoryOffset(), stagingBytes, 0,
+                                          &stagingMapped_);
+        r != VK_SUCCESS)
+        return Status::deviceError(r, "Cannot map the GPU training staging buffer");
+    auto st = submitAndWait([&](VkCommandBuffer cmd) {
+        return network_.recordUploadFromCpu(cmd, cpu, {staging_.slice(0, network_.uploadStagingBytes()), stagingMapped_});
+    });
+    if (!st)
+        return st;
     batch_ = batch;
     inputDim_ = cpu.inputDim();
     outputDim_ = cpu.outputDim();
@@ -65,6 +83,17 @@ Status GpuTraining::begin(const cynnl::CpuNetwork &cpu, uint32_t batch) {
     skipped_ = 0;
     loss_ = 0;
     return Status::success();
+}
+Status GpuTraining::submitAndWait(const std::function<Status(VkCommandBuffer)> &record) {
+    Status recorded;
+    auto ticket = submit_.submitAsync([&](VkCommandBuffer cmd) {
+        recorded = record(cmd);
+        ctx_.barrierToHost(cmd);
+    });
+    if (!ticket)
+        return ticket.status();
+    auto st = submit_.wait(ticket.value());
+    return recorded ? st : recorded;
 }
 Status GpuTraining::step(std::span<const float> inputs, std::span<const float> targets, uint32_t count) {
     if (!submit_.valid())
@@ -141,10 +170,20 @@ Status GpuTraining::finish(cynnl::CpuNetwork &cpu) {
         if (!st)
             return st;
     }
-    auto state = network_.readTrainState(queue_, pool_);
+    const uint64_t downloadBytes = network_.downloadStagingBytes();
+    st = submitAndWait([&](VkCommandBuffer cmd) {
+        auto recorded = network_.recordTrainStateReadback(
+            cmd, staging_.slice(trainStateOffset_, cynnl::vk::VkNetwork::kTrainStateBytes));
+        return recorded ? network_.recordDownloadToCpu(cmd, staging_.slice(0, downloadBytes)) : recorded;
+    });
+    if (!st)
+        return st;
+    auto state = cynnl::vk::VkNetwork::decodeTrainState(static_cast<const std::byte *>(stagingMapped_) +
+                                                            trainStateOffset_,
+                                                        cynnl::vk::VkNetwork::kTrainStateBytes);
     if (!state)
         return state.status();
     skipped_ = state.value().skippedSteps;
-    return network_.downloadToCpu(queue_, pool_, cpu);
+    return network_.applyDownloadToCpu(stagingMapped_, downloadBytes, cpu);
 }
 } // namespace cynm

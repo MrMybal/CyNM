@@ -5,12 +5,12 @@ description: Compile the CPU tools and create a first car-paint asset.
 section: Manual
 parent: overview
 order: 1
-revision: 3
+revision: 4
 ---
 
 ## Build the CPU tools {#build}
 
-Use C++20, CMake 3.23+ and Ninja. Clone CyNNL 0.3 next to CyNM; CYNNL_DIR defaults to ../CyNNL. To use an installed CyNNL instead, configure with -DCYNM_FIND_CYNNL=ON and add its prefix to CMAKE_PREFIX_PATH. A Visual Studio x64 developer prompt supplies the compiler on Windows. The CPU configuration does not need Vulkan, Slang, Python, CUDA or PyTorch.
+Use C++20, CMake 3.23+ and Ninja. Clone CyNNL 0.4 next to CyNM; CYNNL_DIR defaults to ../CyNNL. To use an installed CyNNL instead, configure with -DCYNM_FIND_CYNNL=ON and add its prefix to CMAKE_PREFIX_PATH. A Visual Studio x64 developer prompt supplies the compiler on Windows. The CPU configuration does not need Vulkan, Slang, Python, CUDA or PyTorch.
 
 ```sh
 cmake --preset cpu-release
@@ -41,7 +41,7 @@ cmake --build --preset vk-release --parallel
 ctest --preset vk-release
 ```
 
-CyNNL discovers or fetches pinned Vulkan-Headers, volk and Slang. Pass CYNNL_SLANGC_PATH to select an installed slangc. A Vulkan 1.3 device and compatible enabled features are required at runtime. CYNM_VK_DEVICE filters CLI/test devices by a case-sensitive substring.
+CyNNL carries Vulkan-Headers and volk in its third_party folder and discovers or fetches the pinned Slang. Pass CYNNL_SLANGC_PATH to select an installed slangc (Cyngine uses slangc 2026.23.1). CYNM_EMBED_SPIRV=OFF builds cynm_vk without embedded SPIR-V: the host then gives the programs at run time (see [Shader programs](doc:shaders#programs)); docs/BuildManifest.md lists them. A Vulkan 1.3 device and compatible enabled features are required at runtime. CYNM_VK_DEVICE filters CLI/test devices by a case-sensitive substring.
 
 ## CMake integration {#cmake}
 
@@ -53,6 +53,6 @@ target_link_libraries(my_renderer PRIVATE cynm::core)
 
 Use cynm::bake for distillation and cynm::vk for Vulkan evaluation. The libraries are static. CYNM_BUILD_TESTS and CYNM_BUILD_TOOLS control additional targets.
 
-With an installed CyNNL (-DCYNM_FIND_CYNNL=ON), CYNM_INSTALL is on by default: cmake --install provides a CyNM package for find_package(CyNM 0.2 CONFIG COMPONENTS vk), with the cynm::core, cynm::bake and cynm::vk targets and CYNM_PUBLIC_SLANG_DIR for slangc. A CyNNL consumed through add_subdirectory is not exported, so CyNM is not installable in that mode.
+With an installed CyNNL (-DCYNM_FIND_CYNNL=ON), CYNM_INSTALL is on by default: cmake --install provides a CyNM package for find_package(CyNM 0.3 CONFIG COMPONENTS vk), with the cynm::core, cynm::bake and cynm::vk targets and CYNM_PUBLIC_SLANG_DIR for slangc. A CyNNL consumed through add_subdirectory is not exported, so CyNM is not installable in that mode.
 
-CYNM_SANITIZE=ON builds everything, CyNNL included, with AddressSanitizer (plus UndefinedBehaviorSanitizer outside MSVC). CYNM_BUILD_FUZZERS=ON is a dedicated Clang or MSVC build, with tools and tests off, that produces cynm-fuzz-deserialize, a libFuzzer target for cynm::deserialize; seed it with a few .cynm files. CyNNL code is neither duplicated nor modified. Windows x64/RTX 3090 are the local development targets; other platforms require validation on the intended hardware.
+CYNM_SANITIZE=ON builds everything, CyNNL included, with AddressSanitizer (plus UndefinedBehaviorSanitizer outside MSVC). CYNM_BUILD_FUZZERS=ON is a dedicated Clang or MSVC build, with tools and tests off, that produces cynm-fuzz-deserialize, a libFuzzer target for cynm::deserialize; seed it with a few .cynm files. CYNM_CYNGINE_STRICT=ON (Clang only) adds Cyngine's compiler options (warnings as errors, no floating-point contraction, /MD); CYNM_CYNGINE_TIER=Debug|Development|Test|Shipping also reproduces an engine tier, and scripts/validate_cyngine.py builds and tests the four tiers with the engine's toolchain. CyNNL code is neither duplicated nor modified. Windows x64/RTX 3090 are the local development targets; other platforms require validation on the intended hardware.

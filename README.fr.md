@@ -20,7 +20,7 @@ CyNM est une bibliothèque de matériaux C++20 indépendante du moteur, destiné
 
 > **0.1.0 · Distribution des sources**
 >
-> Compilez les sources et validez le backend choisi sur votre matériel. Consultez les [notes de version et limites de représentation](VERSION.fr.md). CyNM 0.1.0, sa dépendance CyNNL 0.2 et le lecteur documentaire CyDoc 0.2.0 ont des versions distinctes.
+> Compilez les sources et validez le backend choisi sur votre matériel. Consultez les [notes de version et limites de représentation](VERSION.fr.md). CyNM 0.3.0, sa dépendance CyNNL 0.4 et le lecteur documentaire CyDoc 0.2.0 ont des versions distinctes.
 
 [![Vrais rendus GPU de sphères : référence, mode paramétrique, mode BRDF et repli GGX en raster et en path tracing](assets/screenshots/comparison.png)](assets/screenshots/comparison.png)
 
@@ -33,10 +33,10 @@ La peinture automobile, le velours irisé, le métal brossé et le tissu tissé 
 ## Fonctionnalités
 
 - `cynm::core` et `cynm::bake` utilisables sur CPU seul, sans besoin de Vulkan, Slang, Python, CUDA ou PyTorch.
-- Distillation CPU/GPU via CyNNL 0.3 inchangé : MultiResGrid2D, SH2, OneBlob, Adam, EMA et QAT optionnel.
-- Inférence Vulkan FP16, DP4a, CoopMat et CoopVec par les kernels par lots de CyNNL, compteurs indirects et BufferSlices actifs sans copie pour Slang inline.
+- Distillation CPU/GPU via CyNNL 0.4 inchangé : MultiResGrid2D, SH2, OneBlob, Adam, EMA et QAT optionnel.
+- Inférence Vulkan FP16, DP4a, CoopMat et CoopVec par les kernels par lots de CyNNL, compteurs indirects et BufferSlices actifs sans copie ou adresses de périphérique pour Slang inline, avec une seule interface pour les chemins commun et CoopVec.
 - Assets `.cynm` versionnés avec CRC32, réseau `.cynnl` embarqué, valeurs PBR de repli, enveloppe énergétique et guide d’échantillonnage ajusté.
-- Profils Tiny 2×16, Small 2×32 et Medium **3×64**. Medium garde 3×64 pour que les assets existants restent valides ; CyNNL 0.3 accepte aussi la largeur 48.
+- Profils Tiny 2×16, Small 2×32 et Medium **3×64**. Medium garde 3×64 pour que les assets existants restent valides ; CyNNL accepte aussi la largeur 48.
 - Échantillonnage cosinus/GGX exact, repli analytique, benchmarks CSV et exports comparatifs de sphères en PPM.
 
 ---
@@ -45,7 +45,7 @@ La peinture automobile, le velours irisé, le métal brossé et le tissu tissé 
 
 Prévoyez un compilateur C++20, CMake 3.23+ et Ninja. La compilation Vulkan demande aussi un périphérique/pilote Vulkan 1.3 et Slang ; la compilation CPU n’en a pas besoin. Sous Windows, partez d’un terminal développeur Visual Studio x64. Aucun téléchargement applicatif CyNM précompilé n’est fourni.
 
-Clonez CyNNL à côté de CyNM, ou définissez `CYNNL_DIR` vers un checkout 0.3 existant (ou configurez avec `-DCYNM_FIND_CYNNL=ON` et un `CMAKE_PREFIX_PATH` vers un CyNNL 0.3 installé) :
+Clonez CyNNL à côté de CyNM, ou définissez `CYNNL_DIR` vers un checkout 0.4 existant (ou configurez avec `-DCYNM_FIND_CYNNL=ON` et un `CMAKE_PREFIX_PATH` vers un CyNNL 0.4 installé) :
 
 ```sh
 git clone https://github.com/MrMybal/CyNNL.git
@@ -100,10 +100,10 @@ CyNM utilise la [licence MIT](LICENSE). Conservez les notices tierces applicable
 
 | Bibliothèque · sources | Licence · texte | Utilisation / périmètre |
 | --- | --- | --- |
-| [CyNNL 0.3](https://github.com/MrMybal/CyNNL) | [MIT](https://github.com/MrMybal/CyNNL/blob/main/LICENSE) | Inférence et entraînement neuronaux C++ ; requis |
-| [Vulkan-Headers 1.4.309](https://github.com/KhronosGroup/Vulkan-Headers/tree/v1.4.309) | [Notices MIT / Apache-2.0](https://github.com/KhronosGroup/Vulkan-Headers/tree/v1.4.309/LICENSES) | En-têtes de la compilation Vulkan optionnelle |
-| [volk](https://github.com/zeux/volk/tree/vulkan-sdk-1.4.309.0) | [MIT](https://github.com/zeux/volk/blob/vulkan-sdk-1.4.309.0/LICENSE.md) | Chargeur Vulkan optionnel |
-| [Slang 2026.23](https://github.com/shader-slang/slang/releases/tag/v2026.23) | [MIT et notices des composants](https://github.com/shader-slang/slang/blob/v2026.23/LICENSE) | Compilateur de shaders GPU à la compilation |
+| [CyNNL 0.4](https://github.com/MrMybal/CyNNL) | [MIT](https://github.com/MrMybal/CyNNL/blob/main/LICENSE) | Inférence et entraînement neuronaux C++ ; requis |
+| [Vulkan-Headers 1.4.350](https://github.com/KhronosGroup/Vulkan-Headers) | [Notices MIT / Apache-2.0](https://github.com/MrMybal/CyNNL/tree/main/third_party) | En-têtes de la compilation Vulkan optionnelle |
+| [volk 1.4.350](https://github.com/zeux/volk) | [MIT](https://github.com/MrMybal/CyNNL/tree/main/third_party) | Chargeur Vulkan optionnel |
+| [Slang 2026.23.1](https://github.com/shader-slang/slang/releases/tag/v2026.23.1) | [MIT et notices des composants](https://github.com/shader-slang/slang/blob/v2026.23.1/LICENSE) | Compilateur de shaders GPU à la compilation |
 | [CyDoc 0.2.0](https://github.com/MrMybal/CyDoc) | [MIT](Documentation/DocData/assets/licenses/CyDoc.txt) | Outillage documentaire et lecteur distribué |
 | [marked](https://github.com/markedjs/marked), [Prism](https://github.com/PrismJS/prism), [esbuild](https://github.com/evanw/esbuild) | [Notices MIT](Documentation/DocData/assets/licenses/THIRD-PARTY.txt) | Compilation, coloration et assemblage de la documentation |
 

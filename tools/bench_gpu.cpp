@@ -75,7 +75,8 @@ void benchmarkGpu(VulkanHost &host, std::ostream &out, uint32_t samples) {
             if (!profiler)
                 throw std::runtime_error(profiler.status().message);
             for (auto backend : backends) {
-                auto material = VkNeuralMaterial::create(ctx, a, host.queue(), host.pool(), count, backend);
+                auto material = VkNeuralMaterial::createAndUpload(ctx, a, host.queue(), host.pool(),
+                                                                {.maxSamples = count, .backend = backend});
                 if (!material)
                     throw std::runtime_error(material.status().message);
                 if (material.value().network().activeInferBackend() != backend)

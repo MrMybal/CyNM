@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: MIT
 #include "cynm/bake/bake.hpp"
+#include <atomic>
 #include <cstring>
+#include <cynnl/core/executor.hpp>
+#include <cynnl/core/host_allocator.hpp>
 #include <iostream>
 #include <stdexcept>
 #include <type_traits>
@@ -155,14 +158,46 @@ void convergence() {
     o.batchSize = 0;
     check(!cynm::distill(cynm::ReferenceMaterial{}, o), "invalid bake rejected");
 }
+// An engine's task system, reduced to the calling thread: CyNNL then creates no thread.
+class SerialExecutor final : public cynnl::IParallelExecutor {
+  public:
+    void run(uint32_t taskCount, TaskFn task, void *context) override {
+        calls++;
+        for (uint32_t t = 0; t < taskCount; t++)
+            task(context, t);
+    }
+    uint32_t concurrency() const noexcept override { return 4; }
+    std::atomic<uint64_t> calls{0};
+};
 } // namespace
 int main() {
     try {
+        // Cyngine: no thread of CyNNL's own when the host installs an executor, nothing left at exit.
+        SerialExecutor executor;
+        cynnl::setParallelExecutor(&executor);
         containers();
         std::cout << "container OK\n";
         physics();
         std::cout << "physics OK\n";
         convergence();
+        // A batch large enough for CyNNL to split it: the work runs as host tasks.
+        {
+            const auto config = cynm::networkConfig(cynm::MaterialMode::NeuralBrdf, cynm::Profile::Small);
+            auto n = cynnl::CpuNetwork::create(config);
+            check(n.ok(), "network create");
+            constexpr uint32_t count = 1u << 16;
+            std::vector<float> in(size_t(count) * config.encoding.inputDim, .5f),
+                out(size_t(count) * config.mlp.outputDim);
+            n.value().infer(in, out, count);
+        }
+        check(!cynnl::threadPoolRunning(), "no CyNNL thread pool with a host executor");
+        check(executor.calls > 0, "CyNNL's parallel work runs through the host executor");
+        cynnl::setParallelExecutor(nullptr);
+        cynnl::shutdownThreadPool();
+        const auto memory = cynnl::hostMemoryStats();
+        std::cout << "executor tasks=" << executor.calls << " CyNNL host memory left=" << memory.allocatedBytes
+                  << " peak=" << memory.peakBytes << '\n';
+        check(memory.allocatedBytes == 0 && memory.allocationCount == 0, "no CyNNL host memory left at exit");
         std::cout << "CPU tests passed\n";
         return 0;
     } catch (const std::exception &e) {
